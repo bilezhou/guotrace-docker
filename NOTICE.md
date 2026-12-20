@@ -1,6 +1,6 @@
 # 来源与二次开发声明
 
-**裹迹 · GuoTrace** 是非官方 Home Assistant 自定义集成。项目按 [GPL-3.0-only](LICENSE) 发布。
+**裹迹 · GuoTrace Docker** 是独立运行的快递管理服务，可通过随附的只读连接器接入 Home Assistant。项目按 [GPL-3.0-only](LICENSE) 发布。
 
 ## 上游代码
 
@@ -9,15 +9,17 @@
 
 2026 年 12 月，GuoTrace 贡献者将上述逻辑改写为 Python 异步客户端，增加 Home Assistant 配置流程、多账号隔离、包裹状态统计、诊断和 WebSocket 接口，并实现配套的 Lovelace 卡片。具体修改见仓库提交历史。
 
+Docker 版沿用原裹迹 HA 集成 v0.11.15 的平台客户端、订单解析和离线地图，新增独立网页、按账号保存的浏览器目录和只读接口。独立浏览器和登录核对流程参考了 DouYinSparkFlow 的思路。下方涉及原 HA 集成的功能仅说明来源，当前 Docker 功能见 [使用说明](README.md)。
+
 ## 离线地图数据
 
-地形轮廓和水系取自 [Natural Earth](https://www.naturalearthdata.com/) 1:10m 公共领域数据。城市索引基于 [88250/city-geo](https://github.com/88250/city-geo) 筛选、简化和投影，按木兰宽松许可证第 2 版提供，许可文本随地图一同保存在 `custom_components/guotrace/frontend/atlas-license.txt`。
+地形轮廓和水系取自 [Natural Earth](https://www.naturalearthdata.com/) 1:10m 公共领域数据。城市索引基于 [88250/city-geo](https://github.com/88250/city-geo) 筛选、简化和投影，按木兰宽松许可证第 2 版提供，许可文本随地图一同保存在 [static/atlas-license.txt](static/atlas-license.txt)。
 
 ## 其他参考与致谢
 
 | 项目 | 参考内容 |
 | --- | --- |
-| [ParcelHelper · 多账号管理](https://github.com/O96u/ParcelHelper/tree/2e1f876d847f27d963a150589b9d13cd9704d821) 与 [码上取 · 登录态守护](https://github.com/njpemo/MaShangQu-APP/tree/f24fa4bf7022865aa1b2b8829a7f5ffd5bcaf4b5) | 分账号登录、状态提示与重新登录引导。裹迹使用 HA 原账号配置，不依赖第三方签发服务 |
+| [ParcelHelper · 多账号管理](https://github.com/O96u/ParcelHelper/tree/2e1f876d847f27d963a150589b9d13cd9704d821) 与 [码上取 · 登录态守护](https://github.com/njpemo/MaShangQu-APP/tree/f24fa4bf7022865aa1b2b8829a7f5ffd5bcaf4b5) | 分账号登录、状态提示与重新登录引导。Docker 版在本机保存账号授权 |
 | [O96u/ParcelHelper · v1.2.5 功能对照](https://github.com/O96u/ParcelHelper/tree/2e1f876d847f27d963a150589b9d13cd9704d821) | 取件统计、短信确认导入、驿站别名、手动已取、按需刷新和同步诊断的交互思路。裹迹使用 HA 的卡片、存储和自动化实现 |
 | [njpemo/MaShangQu-APP · 码上取](https://github.com/njpemo/MaShangQu-APP/blob/f24fa4bf7022865aa1b2b8829a7f5ffd5bcaf4b5/app/platform/pdd/src/main/kotlin/com/aggapp/platform/pdd/PddAdapter.kt#L243-L343) | 拼多多快递助手列表的待取状态与取件码字段。裹迹额外核对本账号的订单和运单 |
 | [O96u/ParcelHelper · PddOrderSync](https://github.com/O96u/ParcelHelper/blob/2e1f876d847f27d963a150589b9d13cd9704d821/App/PddOrderSync.swift#L338-L360) | 拼多多订单物流页中轨迹和驿站信息的字段位置 |
