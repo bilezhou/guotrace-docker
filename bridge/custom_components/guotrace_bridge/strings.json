@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect GuoTrace Docker",
+        "description": "In Docker open Accounts → Connect HA. Use the LAN HTTPS address and read-only token.",
+        "data": {
+          "url": "Docker HTTPS address",
+          "token": "Read-only token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect GuoTrace Docker",
+        "description": "In Docker open Accounts → Connect HA. Use the LAN HTTPS address and read-only token.",
+        "data": {
+          "url": "Docker HTTPS address",
+          "token": "Read-only token"
+        }
+      },
+      "reconfigure": {
+        "title": "Connect GuoTrace Docker",
+        "description": "In Docker open Accounts → Connect HA. Use the LAN HTTPS address and read-only token.",
+        "data": {
+          "url": "Docker HTTPS address",
+          "token": "Read-only token"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter the HTTPS origin only.",
+      "invalid_auth": "Verify the certificate and token.",
+      "cannot_connect": "Cannot connect to GuoTrace Docker."
+    },
+    "abort": {
+      "already_configured": "Already connected",
+      "reauth_successful": "Reconnected",
+      "reconfigure_successful": "Updated",
+      "unique_id_mismatch": "Different Docker instance"
+    }
+  }
+}

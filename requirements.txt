@@ -1,0 +1,5 @@
+aiohttp==3.13.3
+cryptography>=46.0.3,<50
+playwright==1.56.0
+qrcode==8.2
+pillow>=11,<14

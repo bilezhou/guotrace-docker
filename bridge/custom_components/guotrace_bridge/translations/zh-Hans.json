@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "连接裹迹 Docker",
+        "description": "打开裹迹 Docker 网页，选择「账号管理 → 接入 HA」，复制局域网地址和只读令牌。请勿填写管理访问码。",
+        "data": {
+          "url": "Docker 地址（含 https 和端口）",
+          "token": "只读令牌"
+        }
+      },
+      "reauth_confirm": {
+        "title": "连接裹迹 Docker",
+        "description": "打开裹迹 Docker 网页，选择「账号管理 → 接入 HA」，复制局域网地址和只读令牌。请勿填写管理访问码。",
+        "data": {
+          "url": "Docker 地址（含 https 和端口）",
+          "token": "只读令牌"
+        }
+      },
+      "reconfigure": {
+        "title": "连接裹迹 Docker",
+        "description": "打开裹迹 Docker 网页，选择「账号管理 → 接入 HA」，复制局域网地址和只读令牌。请勿填写管理访问码。",
+        "data": {
+          "url": "Docker 地址（含 https 和端口）",
+          "token": "只读令牌"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "请填写 HTTPS 地址和端口，去掉路径。",
+      "invalid_auth": "请核对令牌和服务器证书，必要时在 Docker 重新生成。",
+      "cannot_connect": "无法读取裹迹 Docker，请检查 HA 到 NAS 的连接。"
+    },
+    "abort": {
+      "already_configured": "该服务器已添加。",
+      "reauth_successful": "已重新连接。",
+      "reconfigure_successful": "配置已更新。",
+      "unique_id_mismatch": "这不是原来连接的 Docker 实例。"
+    }
+  }
+}

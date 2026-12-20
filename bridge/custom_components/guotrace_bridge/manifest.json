@@ -1,0 +1,11 @@
+{
+  "domain": "guotrace_bridge",
+  "name": "裹迹 Docker · GuoTrace Bridge",
+  "version": "0.1.1",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "requirements": []
+}

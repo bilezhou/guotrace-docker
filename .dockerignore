@@ -1,0 +1,10 @@
+*
+!*.py
+!engine/
+!static/
+!bridge/
+!LICENSE
+!NOTICE.md
+!requirements.txt
+**/__pycache__/
+**/*.pyc

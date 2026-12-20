@@ -1,0 +1,126 @@
+"""Exercise the local HTTPS UI with synthetic data only. No provider is contacted."""
+import asyncio, hashlib, ssl, sys, tempfile, os, secrets
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from playwright.async_api import async_playwright, expect
+from aiohttp import web
+from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
+from server import Manager, build
+from carrier import serialize
+from vault import tls
+
+async def check():
+    with tempfile.TemporaryDirectory() as temp:
+        m = Manager(temp)
+        key = secrets.token_urlsafe(24)
+        runner = web.AppRunner(build(m,hashlib.sha256(key.encode()).hexdigest(),'127.0.0.1',19274))
+        await runner.setup()
+        await web.TCPSite(runner,'127.0.0.1',19274,ssl_context=tls(Path(temp),'127.0.0.1')).start()
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(executable_path=os.environ.get('TEST_BROWSER_BIN',r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' if os.name=='nt' else '/usr/bin/chromium'))
+            page=await browser.new_page(ignore_https_errors=True,viewport={'width':1280,'height':850},locale='zh-CN')
+            page.set_default_timeout(6500)
+            errors=[]
+            page.on('pageerror',lambda err:errors.append(type(err).__name__+': '+str(err)[:120]))
+            async def snap(name):
+                if os.getenv('GT_SCREEN'):
+                    await page.screenshot(path=str(Path(os.environ['GT_SCREEN'])/(name+'.png')))
+            await page.goto('https://127.0.0.1:19274/')
+            await page.wait_for_selector('#password')
+            await snap('gate')
+            await page.fill('#password',key)
+            await page.click('#unlock button')
+            await page.wait_for_selector('.empty')
+            await snap('empty')
+            await page.click('#add')
+            for platform in ['jd','pdd','cainiao','fengchao','xiaomi','taobao']:
+                await page.select_option('#site',platform)
+                assert await page.is_visible('#start')
+            await page.click('#close')
+            await page.click('[data-page=accounts]')
+            await page.click('#ha')
+            await page.check('#haDetails')
+            await page.click('#haCreate')
+            await page.wait_for_selector('#haKey')
+            assert (await page.input_value('#haKey')).startswith('gt1.')
+            await page.click('#close')
+            await page.click('#ha')
+            await page.wait_for_selector('#haRevoke')
+            assert not await page.locator('#haKey').count()
+            page.once("dialog", lambda d: asyncio.create_task(d.accept()))
+            await page.click('#haRevoke')
+            await expect(page.locator('#haRevoke')).to_have_count(0)
+            await page.click('#close')
+            await page.click('[data-page=list]')
+            # A blank frame followed by a transient server failure must self-heal.
+            import base64, io
+            from PIL import Image
+            buf=io.BytesIO()
+            Image.new("RGB",(1220,790),"#79b8c1").save(buf,format="JPEG")
+            calls=[]
+            async def mock(route):
+                action=route.request.url.split('/')[-1]
+                if action=='begin':
+                    return await route.fulfill(json={"width":1220,"height":790,"token":"test"})
+                if action=='frame':
+                    calls.append(route.request.post_data_json)
+                    if len(calls)==1:return await route.fulfill(json={"pending":True})
+                    if len(calls)==2:return await route.fulfill(status=503,json={"error":"network"})
+                    return await route.fulfill(json={"image":base64.b64encode(buf.getvalue()).decode(),
+                        "url":"passport.jd.com","box":[320,385,172,172]})
+                return await route.fulfill(json={})
+            await page.route("**/api/{begin,frame,close}",mock)
+            await page.click('#add')
+            await page.select_option('#site','jd')
+            await page.click('#start')
+            await page.wait_for_selector('#loading')
+            await page.wait_for_selector('#frame',timeout=9500)
+            assert len(calls)>=3 and all(set(v)=={'token'} for v in calls)
+            await page.click('#zoomQr')
+            await page.wait_for_selector('#bigQr')
+            await page.set_viewport_size({'width':375,'height':800})
+            assert await page.evaluate("document.querySelector('#content').scrollWidth<=document.querySelector('#content').clientWidth+1")
+            await page.click('#zoomQr')
+            await page.wait_for_selector('#frame')
+            await page.click('#close')
+            await page.wait_for_timeout(200)
+            await page.unroute("**/api/{begin,frame,close}",mock)
+            await page.set_viewport_size({'width':1280,'height':850})
+            parcels=[]
+            for i,status in enumerate((ParcelStatus.READY_FOR_PICKUP, ParcelStatus.IN_TRANSIT,ParcelStatus.OUT_FOR_DELIVERY)):
+                p=Parcel('sample','样例账号','TEST00000'+str(i),title=['帆布通勤包','便携蓝牙音箱','马克杯'][i],canonical_status=status,
+                    pickup_code='A-01',carrier='示例速递',latest_location='杭州市',latest_event='快件已到达杭州市转运中心',
+                    timeline=[TrackingEvent(text='快件到达杭州市',location='杭州市'),TrackingEvent(text='上海市已发出',location='上海市')])
+                parcels.append(p)
+            rows=serialize(ParcelSnapshot('sample','样例账号',parcels,''),'demo')
+            m.store.put('demo',dict(id='demo',site='jd',name='样例账号',last=1800000000,rows=rows,enabled=False,method='web',state='ok'))
+            await page.reload()
+            await page.wait_for_selector('.parcel')
+            await snap('parcels')
+            await page.click('.parcel .link')
+            await page.fill('#note','测试备注')
+            await page.click('#saveNote')
+            await expect(page.locator('.parcel').first).to_contain_text('测试备注')
+            await page.click('#hide')
+            await expect(page.locator('.parcel')).to_have_count(2)
+            await page.click('#hidden')
+            await expect(page.locator('.parcel')).to_have_count(1)
+            await page.click('#hidden')
+            await page.click('[data-page=map]')
+            await page.wait_for_selector('.gt-pin')
+            await page.click('.parcel .gt-locate')
+            await snap('map')
+            for width in [375,390,768,1400]:
+                await page.set_viewport_size({'width':width,'height':844})
+                for tab in ['list','accounts','map']:
+                    await page.click('[data-page='+tab+']')
+                    await page.wait_for_timeout(120)
+                    assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),(width,tab)
+                    if width==390:await snap('mobile-'+tab)
+            await page.click('#lock')
+            await page.wait_for_selector('#gate')
+            assert not errors,errors
+            await browser.close()
+        await runner.cleanup()
+        print('UI smoke passed')
+if __name__=='__main__':asyncio.run(check())

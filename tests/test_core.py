@@ -1,0 +1,158 @@
+import asyncio
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, patch
+
+from aiohttp.test_utils import TestServer, TestClient
+import server
+from carrier import fingerprint, manual, serialize, read_account
+from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
+from engine.api import CainiaoSessionExpired
+from engine.providers import create_provider_client
+from vault import Vault
+from workspace import Notice, allowed, browser_login
+
+DEMO_COOKIE = "unb=1000002; cookie2=TEST_ONLY"
+ORIGIN = 'https://127.0.0.1:18445'
+
+
+def stub(a):
+    return dict(a, rows=[], state='ok', last=123)
+
+
+class TestGuotrace(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.m = server.Manager(Path(self.tmp.name))
+        self.creds = manual('cainiao', DEMO_COOKIE)
+
+    async def bind(self):
+        with patch('server.read_account', new=AsyncMock(side_effect=stub)):
+            return (await self.m.bind('cainiao','测试', '', self.creds, 'cookie'))['id']
+
+    async def test_restart(self):
+        aid = await self.bind()
+        self.assertNotIn(b'cookie2',self.m.store.db.read_bytes())
+        self.assertEqual(Vault(self.tmp.name).accounts[aid]['creds'],self.creds)
+        self.assertNotIn('creds',server.visible(self.m.accounts[aid]))
+
+    async def test_no_overwrite(self):
+        aid = await self.bind()
+        old = dict(self.m.accounts[aid])
+        with self.assertRaises(Notice):
+            await self.m.bind('cainiao','测试',aid,{'cookie':'unb=other'},'cookie')
+        with patch('server.read_account',side_effect=CainiaoSessionExpired()):
+            with self.assertRaises(CainiaoSessionExpired):
+                await self.m.bind('cainiao','测试',aid,self.creds,'cookie')
+        with self.assertRaises(Notice):
+            await self.m.bind('cainiao','第二个','',self.creds,'cookie')
+        self.assertEqual(self.m.accounts,{aid:old})
+
+    async def test_failed_sync(self):
+        aid = await self.bind()
+        self.m.accounts[aid]['rows'] = [{'title':'old'}]
+        with patch('server.read_account',side_effect=CainiaoSessionExpired()):
+            await self.m.sync(aid)
+        a = self.m.accounts[aid]
+        self.assertEqual(a['rows'][0]['title'],'old')
+        self.assertEqual(a['state'],'expired')
+        self.m.deadlines[aid]=0
+        self.assertFalse(self.m.schedule(aid))
+
+    async def test_isolation(self):
+        a = await self.bind()
+        with patch('server.read_account',new=AsyncMock(side_effect=stub)):
+            b = (await self.m.bind('cainiao','第二个','',{'cookie':'unb=other'},'cookie'))['id']
+        self.m.accounts[a]['rows']=[{'parcel_id':'p'}]
+        for path in ['note','hide']:
+            await self.m.request(path,dict(id=a,parcel='p',text='test',hidden=True),'admin')
+        self.assertNotIn('hidden',self.m.accounts[b])
+        self.assertEqual(self.m.accounts[a]['notes']['p'],'test')
+        await self.m.request('remove',dict(id=a),'admin')
+        self.assertEqual(list(Vault(self.tmp.name).accounts),[b])
+
+    async def test_boundaries(self):
+        self.assertTrue(allowed('jd','https://passport.jd.com/new/login.aspx',True))
+        for bad in ['http://jd.com','https://example.com','https://jd.com.evil.com','https://jd.com:444/',
+                    'https://127.0.0.1','https://user@jd.com','file:///etc/passwd','https://order.jd.hk']:
+            self.assertFalse(allowed('jd',bad))
+        self.assertFalse(allowed('jd','https://taobao.com'))
+        self.assertEqual(browser_login('jd',[{'name':'pin','value':'test'},{'name':'thor','value':'ok'}]),
+                         {'cookie':'pin=test; thor=ok'})
+        with self.assertRaises(Notice):
+            fingerprint('pdd',{'cookie':'PDDAccessToken=dummy'})
+
+    async def test_providers(self):
+        from carrier import http
+        async with http() as session:
+            for site,creds in {'taobao':self.creds,'cainiao':self.creds,'pdd':manual('pdd','PDDAccessToken=abc; pdd_user_id=123'),
+                'jd':manual('jd','pin=test; thor=test'),'fengchao':{'phone':'13800000000','access_token':'abc'},
+                'xiaomi':manual('xiaomi','serviceToken=abc; cUserId=123')}.items():
+                client = create_provider_client(session,site,creds)
+                self.assertTrue(fingerprint(site,creds))
+                self.assertTrue(client.account_id)
+                self.assertEqual(fingerprint(site,creds),fingerprint(site,{**creds,**client.credential_updates}))
+
+    async def test_on_renew(self):
+        a = {'id':'fake','site':'cainiao','creds':self.creds,'name':'测试'}
+        fake = AsyncMock()
+        fake.account_id='test'
+        fake.credential_updates={'cookie':'unb=1000002; cookie2=updated'}
+        fake.async_fetch_snapshot.return_value=ParcelSnapshot('test','测试',[], '2026-12-13')
+        with patch('carrier.create_provider_client',return_value=fake):
+            new=await read_account(a)
+            self.assertIn('updated',new['creds']['cookie'])
+            fake.credential_updates={'cookie':'unb=changed; cookie2=fail'}
+            with self.assertRaises(Notice):
+                await read_account(a)
+
+    async def test_orders(self):
+        p=Parcel('x','测试','TEST001122',title='测试商品',canonical_status=ParcelStatus.READY_FOR_PICKUP,
+                 pickup_code='A-01',timeline=[TrackingEvent(text='已入库')])
+        snap=ParcelSnapshot('x','测试',[p],'',untracked_orders=[{'status':'退款成功'},{'status':'已下单','title':'测试'}])
+        self.assertEqual(len(serialize(snap,'1')),2)
+        self.assertEqual(serialize(snap,'1')[0]['pickup_code'],'A-01')
+        p.canonical_status=ParcelStatus.PICKED_UP
+        self.assertFalse(serialize(snap,'1')[0]['pickup_code'])
+
+    async def test_staging(self):
+        from workspace import Workspace
+        root=Path(self.tmp.name)
+        a=Workspace(root,'owner','jd','web','测试','')
+        a.directory.mkdir()
+        (a.directory/'profile').write_text('example')
+        await a.close()
+        self.assertFalse(a.directory.exists())
+        b=Workspace(root,'owner','jd','web','测试','')
+        b.directory.mkdir()
+        b.committed=True
+        await b.close()
+        self.assertTrue(b.directory.exists())
+
+    async def test_browser_owner_and_pause(self):
+        from workspace import Workspace
+        a=await self.bind()
+        self.m.sessions['one']=server.time.monotonic()+100
+        self.m.flow=Workspace(Path(self.tmp.name),'one','jd','web','示例','')
+        self.assertFalse(self.m.schedule(a,True))
+        with self.assertRaises(Notice):
+            await self.m.auth('close',{'token':self.m.flow.token},'other')
+        await self.m.end()
+        self.assertIsNone(self.m.flow)
+
+    async def test_http(self):
+        app=server.build(self.m,hashlib.sha256(b'test').hexdigest(),'127.0.0.1','18445')
+        async with TestClient(TestServer(app)) as c:
+            headers={'Origin':ORIGIN,'Host':'127.0.0.1:18445','X-GuoTrace':'1'}
+            for path,status in [('health',200),('guotrace/../server.py',404),('guotrace/accounts.enc',404)]:
+                self.assertEqual((await c.get('/'+path)).status,status)
+            self.assertEqual((await c.post('/api/list',json={},headers=headers)).status,401)
+            self.assertEqual((await c.post('/api/unlock',json={'key':'test'})).status,403)
+            r=await c.post('/api/unlock',json={'key':'test'},headers=headers)
+            self.assertEqual(r.status,200)
+            self.assertTrue(r.cookies[server.COOKIE]['secure'])
+            self.assertTrue(r.cookies[server.COOKIE]['httponly'])

@@ -1,0 +1,383 @@
+"""Standalone GuoTrace. One process, one owner, no HA dependency."""
+import asyncio
+from collections import defaultdict
+from contextlib import suppress
+import hashlib
+import hmac
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import time
+
+from aiohttp import web
+from playwright.async_api import Error as BrowserError
+from engine.const import PROVIDERS
+from engine.api import CainiaoError
+from carrier import failure, manual, fingerprint, http, read_account, timeline
+from workspace import Workspace, Notice
+from vault import Vault, tls
+from bridge_api import Bridge, bridge_zip
+
+ROOT = Path(__file__).parent / 'static'
+ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
+COOKIE = '__Host-gt_session'
+PAUSED = {'expired', 'verify', 'limit'}
+INTERVAL = max(15, min(1440, int(os.getenv('INTERVAL', '30'))))
+NOW = lambda: int(time.time())
+
+
+def visible(account):
+    return {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message', 'rows',
+                                       'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt')}
+
+
+class Manager:
+    def __init__(self, path):
+        self.store = Vault(path)
+        self.bridge = Bridge(self.store.path)
+        self.flow = None
+        self.sessions = {}
+        self.attempts = defaultdict(list)
+        self.locks = defaultdict(asyncio.Lock)
+        self.workspace_lock = asyncio.Lock()
+        self.sync_gate = asyncio.Semaphore(1)
+        self.deadlines = {}
+        self.jobs = {}
+
+
+    @property
+    def accounts(self):
+        return self.store.accounts
+
+    def limit(self, key, maximum, seconds):
+        recent = [t for t in self.attempts[key] if time.monotonic()-t < seconds]
+        if len(recent) >= maximum:
+            raise Notice('操作太频繁，请稍后再试。')
+        self.attempts[key] = recent + [time.monotonic()]
+
+    async def clean_profile(self, key):
+        if key and re.fullmatch('[a-f0-9]{64}', key):
+            path = self.store.path / ('guotrace-jd-' + key)
+            if path.is_dir() and not path.is_symlink():
+                await asyncio.to_thread(shutil.rmtree, path, True)
+
+    async def end(self):
+        flow, self.flow = self.flow, None
+        if flow:
+            await flow.close()
+
+    async def auth(self, action, data, user):
+        async with self.workspace_lock:
+            if self.flow and (self.flow.deadline <= time.monotonic() or self.flow.owner not in self.sessions):
+                await self.end()
+            if action in ('begin', 'import'):
+                self.limit(('auth', user), 12, 300)
+                if self.flow and self.flow.owner != user:
+                    raise Notice('另一个管理窗口正在登录，完成或超时后再试。')
+                await self.end()
+                site, name, aid = data.get('site'), str(data.get('name','')).strip()[:36], data.get('id','')
+                if site not in PROVIDERS or not name:
+                    raise Notice('请选择平台并填写账号名称。')
+                if aid and (aid not in self.accounts or self.accounts[aid]['site'] != site):
+                    raise Notice('原账号不存在或平台不匹配。')
+                if not aid and len(self.accounts) >= 30:
+                    raise Notice('当前已达到 30 个账号上限。')
+                if action == 'import':
+                    creds = manual(site, str(data.get('text', '')))
+                    return await self.bind(site, name, aid, creds, 'cookie')
+                method = data.get('method')
+                if method == 'web' and self.jobs:
+                    raise Notice('正在同步账号，请稍后打开网页登录窗口。')
+                if method == 'sms':
+                    self.limit('sms', 1, 90)
+                    self.limit('smsday', 5, 86400)
+                flow = self.flow = Workspace(self.store.path, user, site, method, name, aid)
+                try:
+                    if aid and method == 'web' and not data.get('clean'):
+                        async with self.locks[aid]:
+                            result = await flow.open(http(), '', self.accounts[aid].get('profile'))
+                    else:
+                        result = await flow.open(http(), str(data.get('phone','')).strip())
+                    return {**result, 'token': flow.token}
+                except BaseException:
+                    await self.end()
+                    raise
+            flow = self.flow
+            if not flow or user != flow.owner or flow.token != data.get('token'):
+                raise Notice('登录工作区已结束，请重新打开。')
+            if action == 'close':
+                await self.end()
+                return {}
+            if action == 'frame':
+                return await flow.screen(data)
+            if action == 'check':
+                return await flow.check()
+            if action == 'save':
+                self.limit(('bind', flow.token), 5, 300)
+                creds = await flow.credentials(data)
+                profile = flow.profile if flow.context else ''
+                if profile:
+                    await flow.close_browser()
+                try:
+                    return await self.bind(flow.site, flow.name, flow.replace_id, creds, flow.action, profile)
+                finally:
+                    await self.end()
+            raise Notice('不支持此操作。')
+
+    async def bind(self, site, name, old_id, creds, method, profile=''):
+        uid = fingerprint(site, creds)
+        if any(k != old_id and a['uid'] == uid for k,a in self.accounts.items()):
+            raise Notice('这个账号已经添加，请在原账号上选择重新登录。')
+        aid = old_id or secrets.token_hex(12)
+        async with self.locks[aid]:
+            old = self.accounts.get(aid, {})
+            if old_id and old.get('uid') != uid:
+                raise Notice('与原账号身份不一致，已保留原账号。请核对后再试。')
+            candidate = {**old, 'id': aid, 'name': name, 'uid': uid, 'site': site,
+                         'creds': creds, 'profile':profile, 'method':method, 'attempt':NOW(),
+                         'changed':0, 'enabled':old.get('enabled',True)}
+            async with self.sync_gate:
+                async with asyncio.timeout(130):
+                    fresh = await read_account(candidate)
+            if fresh['uid'] != uid:
+                raise Notice('平台账号核对失败，原数据未改动。')
+            self.store.put(aid, fresh)
+            if profile:
+                self.flow.committed = True
+            self.deadlines[aid] = NOW() + INTERVAL * 60
+            await self.clean_profile(old.get('profile'))
+            return {'id': aid, 'count': len(fresh['rows']), 'message':fresh.get('message','')}
+
+    async def sync(self, aid):
+        async with self.locks[aid], self.sync_gate:
+            old = self.accounts.get(aid)
+            if not old:
+                return
+            try:
+                async with asyncio.timeout(130):
+                    fresh = await read_account(old)
+            except Exception as exc:
+                state, message = failure(exc)
+                fresh = {**old, 'state':state, 'message':message}
+                logging.warning('Sync %s / %s / %s',old['site'],state,type(exc).__name__)
+            self.deadlines[aid] = NOW()+INTERVAL*60
+            self.store.put(aid, {**fresh, 'attempt':NOW()})
+
+    def schedule(self, aid, force=False):
+        a = self.accounts[aid]
+        if aid in self.jobs or (self.flow and (self.flow.action == 'web' or aid == self.flow.replace_id)):
+            return False
+        if force:
+            if NOW() - a.get('attempt',0) < 60:
+                return False
+        elif (not a['enabled'] or a['state'] in PAUSED or
+              self.deadlines.get(aid, a.get('attempt',0)+INTERVAL*60)>NOW()):
+            return False
+        job = self.jobs[aid] = asyncio.create_task(self.sync(aid))
+        def complete(task):
+            self.jobs.pop(aid, None)
+            if not task.cancelled() and task.exception():
+                logging.error('Storage error %s', type(task.exception()).__name__)
+        job.add_done_callback(complete)
+        return True
+
+    async def request(self, action, data, user):
+        if action == 'ha_status':
+            return self.bridge.info()
+        if action == 'ha_create':
+            self.limit(('ha', user), 6, 90)
+            return self.bridge.issue(data.get('details'))
+        if action == 'ha_revoke':
+            return self.bridge.revoke()
+        if action == 'list':
+            return {'accounts':[visible(a) for a in self.accounts.values()], 'busy':list(self.jobs),
+                    'interval':INTERVAL}
+        if action == 'logout':
+            self.sessions.pop(user, None)
+            async with self.workspace_lock:
+                if self.flow and self.flow.owner == user:
+                    await self.end()
+            return {}
+        if action in ('begin','import','close','check','frame','save'):
+            return await self.auth(action, data, user)
+        aid = data.get('id')
+        if action == 'sync':
+            keys = [aid] if aid in self.accounts else [] if aid else list(self.accounts)
+            count = sum(self.schedule(k, True) for k in keys if aid or (
+                self.accounts[k]['enabled'] and self.accounts[k]['state'] not in PAUSED))
+            if not count:
+                raise Notice('暂无可刷新的账号。请检查登录状态，或在上次同步一分钟后重试。')
+            return {'started':count}
+        if aid not in self.accounts:
+            raise Notice('找不到这个账号。')
+        async with self.locks[aid]:
+            account = self.accounts.get(aid)
+            if account is None:
+                raise Notice('账号已移除。')
+            if action == 'remove':
+                if self.flow and self.flow.replace_id == aid:
+                    raise Notice('请先结束该账号的登录工作区。')
+                self.store.put(aid, None)
+                await self.clean_profile(account.get('profile'))
+                return {}
+            if action == 'edit':
+                name = str(data.get('name', '')).strip()[:36] or account['name']
+                enabled = data.get('enabled',account['enabled']) is True
+                self.store.put(aid, {**account, 'name':name, 'enabled':enabled})
+                return {}
+            pid = data.get('parcel')
+            row = next((r for r in account['rows'] if r['parcel_id']==pid), None)
+            if row is None:
+                raise Notice('该包裹已更新，请刷新列表。')
+            if action == 'timeline':
+                if account['state'] in PAUSED:
+                    raise Notice('请先恢复账号登录。')
+                self.limit(('track',aid,pid),1,60)
+                async with asyncio.timeout(35):
+                    events = await timeline(account, row)
+                if not events:
+                    raise Notice('平台没有提供更多轨迹。')
+                updated = [{**r, 'timeline':events} if r['parcel_id']==pid else r for r in account['rows']]
+                self.store.put(aid, {**account,'rows':updated})
+                return {'events':events}
+            if action == 'note':
+                notes = dict(account.get('notes', {}))
+                text = str(data.get('text', '')).strip()[:100]
+                if text: notes[pid] = text
+                else: notes.pop(pid,None)
+                self.store.put(aid, {**account, 'notes':notes})
+                return {}
+            if action == 'hide':
+                hidden = set(account.get('hidden', []))
+                if data.get('hidden') is True: hidden.add(pid)
+                else: hidden.discard(pid)
+                self.store.put(aid, {**account,'hidden':sorted(hidden)})
+                return {}
+            raise Notice('无效请求。')
+
+    async def loop(self):
+        while True:
+            await asyncio.sleep(12)
+            for token, expiry in list(self.sessions.items()):
+                if time.monotonic() >= expiry:
+                    self.sessions.pop(token, None)
+            if self.flow and not self.workspace_lock.locked() and (
+                self.flow.deadline <= time.monotonic() or self.flow.owner not in self.sessions):
+                async with self.workspace_lock:
+                    with suppress(BrowserError, OSError):
+                        await self.end()
+            for aid in list(self.accounts):
+                self.schedule(aid)
+
+    async def lifecycle(self, app):
+        live = {a.get('profile') for a in self.accounts.values()}
+        for path in self.store.path.glob('guotrace-jd-*'):
+            key = path.name.removeprefix('guotrace-jd-')
+            if key not in live:
+                await self.clean_profile(key)
+        task = asyncio.create_task(self.loop())
+        yield
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        await self.end()
+        if self.jobs:
+            await asyncio.gather(*self.jobs.values(), return_exceptions=True)
+
+
+def build(manager, digest, host, port):
+    origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
+
+    @web.middleware
+    async def protect(request, handler):
+        try:
+            result = await handler(request)
+        except web.HTTPException as e:
+            result = web.json_response({'error':'请求被拒绝。'},status=e.status)
+        except (ValueError, TypeError, KeyError):
+            result = web.json_response({'error':'资料不完整，请核对登录方式和输入。'},status=400)
+        except BrowserError:
+            result = web.json_response({'error':'无法打开官方网页，请检查网络或改用其他登录方式。'},status=422)
+        except (Notice, CainiaoError, TimeoutError, OSError) as exc:
+            result = web.json_response({'error':failure(exc)[1]},status=422)
+        except Exception as exc:
+            logging.error('API failed: %s',type(exc).__name__)
+            result = web.json_response({'error':'操作未完成，原有数据已保留。'},status=500)
+        result.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+            'Referrer-Policy':'no-referrer','X-Frame-Options':'DENY',
+            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"})
+        return result
+
+    async def static(request):
+        name = request.match_info.get('file','index.html')
+        if name not in ALLOWED:
+            raise web.HTTPNotFound()
+        return web.FileResponse(ROOT/name)
+
+    async def api(request):
+        origin = request.headers.get('Origin','')
+        if (origin not in origins or origin != 'https://' + request.host or
+                request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1'):
+            raise web.HTTPForbidden()
+        data = await request.json()
+        if not isinstance(data,dict):
+            raise web.HTTPBadRequest()
+        action = request.match_info['action']
+        if action == 'unlock':
+            manager.limit(('login',request.remote), 10, 90)
+            if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),digest):
+                raise Notice('访问码不正确。')
+            token = secrets.token_urlsafe(32)
+            manager.sessions[token] = time.monotonic()+3600
+            result = web.json_response({'ok':True})
+            result.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='Strict',path='/')
+            return result
+        user = request.cookies.get(COOKIE,'')
+        if manager.sessions.get(user,0) <= time.monotonic():
+            raise web.HTTPUnauthorized()
+        if action not in ('list', 'frame', 'check'):
+            manager.sessions[user] = time.monotonic()+3600
+        result = web.json_response(await manager.request(action, data, user))
+        if action=='logout':
+            result.set_cookie(COOKIE, '', max_age=0, httponly=True, secure=True, samesite='Strict',path='/')
+        return result
+
+    async def health(request):
+        return web.json_response({'status':'ok','version':'0.1.1'})
+
+    async def ha_read(request):
+        if not manager.bridge.valid(request.headers.get('Authorization','')):
+            raise web.HTTPUnauthorized()
+        return web.json_response(manager.bridge.snapshot(manager.accounts))
+
+    async def ha_download(request):
+        if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
+            raise web.HTTPUnauthorized()
+        return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
+                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.1.1.zip"'})
+
+    app = web.Application(client_max_size=120000,middlewares=[protect])
+    app.cleanup_ctx.append(manager.lifecycle)
+    app.router.add_get('/health',health)
+    app.router.add_get('/api/v1/parcels',ha_read)
+    app.router.add_get('/ha-bridge.zip',ha_download)
+    app.router.add_get('/',static)
+    app.router.add_get('/guotrace/{file}',static)
+    app.router.add_post('/api/{action}',api)
+    return app
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    Path.home().mkdir(exist_ok=True, parents=True)
+    host, port, digest = os.getenv('BIND_IP','127.0.0.1'), os.getenv('PORT','18445'), os.getenv('ADMIN_SHA256','')
+    if not re.fullmatch('[a-f0-9]{64}',digest):
+        raise SystemExit('Missing admin key. Run setup_local.py before starting.')
+    manager = Manager(os.getenv('GT_DATA','/data'))
+    for logger in ('engine','aiohttp.access'):
+        logging.getLogger(logger).setLevel(logging.CRITICAL)
+    web.run_app(build(manager,digest,host,port),host='0.0.0.0',port=8443,
+                access_log=None,ssl_context=tls(manager.store.path,host),shutdown_timeout=20)

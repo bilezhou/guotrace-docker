@@ -1,0 +1,161 @@
+"""Adapter between the standalone vault and the parcel-only provider clients."""
+import asyncio
+import hashlib
+import re
+from pathlib import Path
+import time
+from urllib.parse import urlsplit
+
+from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
+from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError,
+                        CainiaoConnectionError, CainiaoError, parse_cookie_header)
+from engine.providers import create_provider_client, JdInternationalRedirect
+from engine.web_login import import_session, manual_cookie
+from workspace import Notice
+
+
+def http():
+    return ClientSession(cookie_jar=DummyCookieJar(), timeout=ClientTimeout(total=26))
+
+
+def manual(site, text):
+    if site == 'xiaomi':
+        return {'cookie': manual_cookie(text)}
+    if site in ('taobao', 'cainiao', 'jd', 'pdd'):
+        return import_session(site, text)
+    raise Notice("请选择该平台支持的登录方式。")
+
+
+def failure(err):
+    if isinstance(err, CainiaoVerificationRequired):
+        return 'verify', '平台要求安全验证，已暂停自动同步。请在官网完成验证。'
+    if isinstance(err, CainiaoRateLimitError):
+        return 'limit', '平台请求受限，已暂停自动同步，请稍后再试。'
+    if isinstance(err, JdInternationalRedirect):
+        return 'verify', '订单页跳转至国际站，已停止读取。请确认京东国内订单页。'
+    if isinstance(err, CainiaoAuthError):
+        return 'expired', '登录未通过平台校验，请核对账号或重新登录。'
+    if isinstance(err, (CainiaoConnectionError, TimeoutError, OSError)):
+        return 'network', '平台连接超时或不可用，已保留上次结果。'
+    if isinstance(err, Notice):
+        return 'error', str(err)
+    if isinstance(err, CainiaoError):
+        return 'error', '平台暂未返回可识别的物流数据，稍后再试。'
+    return 'error', '本次读取未完成，已保留之前的状态。'
+
+
+def safe_image(value):
+    if not isinstance(value, str):
+        return ''
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ''
+        if (url.scheme == 'https' and not url.username and url.port in (443, None)
+                and any(host == s or host.endswith('.' + s) for s in (
+                    'alicdn.com', 'tbcdn.cn', 'taobaocdn.com', 'cainiao.com', 'jd.com', '360buyimg.com',
+                    'pddpic.com', 'pinduoduo.com', 'yangkeduo.com', 'mi.com', 'mi-img.com', 'fcbox.com'))):
+            return value
+    except ValueError:
+        pass
+    return ''
+
+
+def serialize(snapshot, entry):
+    rows = []
+    for item in snapshot.parcels:
+        row = item.as_dict()
+        row.pop('account_id', None)
+        row['image_url'] = safe_image(row.get('image_url'))
+        row['entry_id'] = entry
+        rows.append(row)
+    for order in snapshot.untracked_orders:
+        status = str(order.get('status', ''))
+        if order.get('kind') != 'pending_shipment' and not any(
+                label in status for label in ('待发货', '待出库', '等待发货', '已下单', '商家备货')):
+            continue
+        key = order.get('order_key') or str(order)
+        rows.append(dict(parcel_id='pending-' + hashlib.sha256(key.encode()).hexdigest()[:20],
+                         entry_id=entry, title=order.get('title') or '待发货订单',
+                         canonical_status='pending_shipment', latest_event=status,
+                         latest_time=order.get('date', ''), image_url=safe_image(order.get('image_url')),
+                         timeline=[], tracking_number=''))
+    return rows
+
+
+def fingerprint(site, credentials):
+    # Only stable, account-specific identifiers can bind a new login to an old account.
+    c = parse_cookie_header(credentials.get('cookie', ''))
+    value = {'cainiao': c.get('unb'), 'taobao': c.get('unb'),
+             'pdd': c.get('pdd_user_id') or c.get('pdduid'),
+             'jd': c.get('pt_pin') or c.get('pin'), 'xiaomi': credentials.get('user_id') or c.get('cUserId'),
+             'fengchao': credentials.get('phone')}.get(site)
+    if not value and site in ('taobao','cainiao') and c.get('lgc') and c.get('tracknick'):
+        # Some existing desktop sessions lack unb. Bind both stable login labels.
+        value = 'legacy:' + c['lgc'] + ':' + c['tracknick']
+    if not value:
+        raise Notice('未取得可核对的账号标识，请确认登录的是本人订单页，或换用完整 Cookie。')
+    from urllib.parse import unquote
+    return hashlib.sha256((site + ':' + unquote(value)).encode()).hexdigest()
+
+
+async def read_account(account):
+    site, creds = account['site'], account['creds']
+    uid = fingerprint(site, creds)
+    if account.get('uid', uid) != uid:
+        raise Notice('账号身份发生变化，本次未保存。')
+    async with http() as session:
+        client = create_provider_client(session, site, creds)
+        if site == 'jd' and account.get('profile') and client.site == 'desktop':
+            client.browser_profile = account['profile']
+        # The first real list request is also the login check. Do not request it twice.
+        snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=6)
+        if snapshot.stale:
+            raise Notice('平台只返回旧数据，未替换现有登录。')
+        if snapshot.jd_order_state == 'international_redirect':
+            raise JdInternationalRedirect('domestic only')
+        if snapshot.jd_order_state in ('verification', 'security_check'):
+            raise CainiaoVerificationRequired()
+        if snapshot.partial and not (snapshot.parcels or snapshot.untracked_orders or snapshot.order_summary):
+            raise Notice('平台没有返回可核实的列表，已保留原数据。')
+        if snapshot.account_id != client.account_id:
+            raise Notice('返回的账号与绑定信息不符，已停止保存。')
+        updated = dict(creds, **client.credential_updates)
+        if fingerprint(site, updated) != uid:
+            raise Notice('续期返回了其他账号，已拒绝覆盖。')
+        rows = serialize(snapshot, account['id'])
+        previous = {r['parcel_id']: r for r in account.get('rows', [])}
+        for row in rows:
+            old = previous.get(row['parcel_id'])
+            if old and not row.get('timeline') and old.get('timeline'):
+                row['timeline'] = old['timeline']
+        result = {**account, 'creds': updated, 'uid': uid, 'rows': rows, 'last': int(time.time()),
+                  'state': 'partial' if snapshot.partial else 'ok',
+                  'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
+                  'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
+        if account.get('import_hidden'):
+            pending = set(account['import_hidden'])
+            hidden = set(account.get('hidden', []))
+            for row in rows:
+                number = re.sub('[^A-Z0-9]', '', (row.get('tracking_number') or '').upper())
+                digest = hashlib.sha256((number or row['parcel_id']).encode()).hexdigest()
+                if digest in pending:
+                    hidden.add(row['parcel_id'])
+                    pending.discard(digest)
+            result.update(import_hidden=sorted(pending), hidden=sorted(hidden))
+        if site == 'jd' and not rows:
+            if snapshot.jd_order_state == 'empty':
+                result['message'] = '京东国内订单页显示暂无订单。'
+            elif snapshot.untracked_orders:
+                result['message'] = '已读到订单，暂未找到可展示的运单或待发货商品。'
+            else:
+                result['message'] = '暂未读到可展示的京东包裹，请核对国内订单页。'
+        return result
+
+
+async def timeline(account, row):
+    if not row.get('tracking_number'):
+        return []
+    async with http() as session:
+        client = create_provider_client(session, account['site'], account['creds'])
+        result = await client.async_timeline(row['tracking_number'])
+        return [ev.as_dict() for ev in result or []]

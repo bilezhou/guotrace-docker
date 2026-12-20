@@ -1,0 +1,364 @@
+import {mountMap} from '/guotrace/guotrace-map.js';
+const $ = s=>document.querySelector(s);
+const sites={cainiao:"菜鸟",taobao:"淘宝",jd:"京东",pdd:"拼多多",fengchao:"丰巢",xiaomi:"小米快递"};
+const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码'};
+const modes={cainiao:['qr','web','cookie'],taobao:['qr','web','cookie'],jd:['web','cookie'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
+const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
+const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
+const states={ok:'同步正常',partial:'部分同步',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
+const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
+const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t)+'</option>';
+let data={accounts:[],busy:[]},page='list',group='all',hiding=false,filter='',view=null,selected=null,version=0;
+let token='',poll,timer,flowGeneration=0;
+const modal=$('#modal'),content=$('#content');
+function toast(msg){(modal.open?modal:document.body).append($('#toast'));clearTimeout(timer);$('#toast').textContent=msg;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5500)}
+function lock(){
+ $('#main').hidden=true;$('#gate').hidden=false;$('#password').value='';$('#password').focus();
+ view?.dispose();view=null;data={accounts:[],busy:[]};selected=null;filter='';group='all';hiding=false;
+ for(const id of ['map','list','totals','accounts','account','alert','meta'])$('#'+id).replaceChildren();
+ $('#search').value='';
+ if(modal.open)modal.close();
+}
+async function api(path,payload={},signal){
+ const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-GuoTrace':'1'},body:JSON.stringify(payload),cache:'no-store',signal});
+ if(r.status===401){lock();throw Error('请先输入访问码。')}
+ const value=await r.json();
+ if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status});
+ return value
+}
+async function run(action,button){
+ if(button?.disabled)return;
+ if(button)button.disabled=true;
+ try{return await action()}catch(e){toast(e.message||'连接中断，请重试。')}
+ finally{if(button)button.disabled=false}
+}
+function panel(title,html){
+ $('#title').textContent=title;
+ content.innerHTML=html;
+ if(!modal.open)modal.showModal();
+ content.scrollTop=0;
+}
+async function stopFlow(){
+ const old=token;token='';clearTimeout(poll);flowGeneration++;
+ if(old)await api('close',{token:old}).catch(()=>{});
+}
+modal.addEventListener('close',()=>{document.body.append($('#toast'));stopFlow();content.replaceChildren();modal.className=''});
+$('#close').onclick=()=>modal.close();
+$('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
+ await api('unlock',{key:$('#password').value});$('#password').value='';await update();
+},$('#unlock button'))};
+$('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
+async function update(quiet=false){
+ const next=await api('list');
+ if(quiet&&JSON.stringify(next)===JSON.stringify(data))return;
+ data=next;
+ $('#gate').hidden=true;$('#main').hidden=false;
+ render()
+}
+function nav(next){
+ page=next;selected=null;render();
+ window.scrollTo(0,0)
+}
+for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>nav(b.dataset.page);
+$('#account').onchange=e=>{filter=e.target.value;group='all';render()};
+$('#search').oninput=()=>{group='all';render()};
+$('#retention').value=localStorage.getItem('gt.days')||'14';
+$('#retention').onchange=e=>{localStorage.setItem('gt.days',e.target.value);group='all';render()};
+$('#hidden').onclick=()=>{hiding=!hiding;group='all';render()};
+$('#add').onclick=()=>add();
+$('#refresh').onclick=e=>run(()=>sync(page==='accounts'?'':filter),e.currentTarget);
+async function sync(id){
+ const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
+}
+function rows(){
+ const query=$('#search').value.toLowerCase().trim();
+ const days=Number($('#retention').value);
+ const candidates=[];
+ for(const a of data.accounts){
+  if(filter&&a.id!==filter)continue;
+  for(const row of a.rows){
+   const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
+   if(p.hidden!==hiding)continue;
+   const status=p.canonical_status;
+   p.g=['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other');
+   p.t=stamp(p.signed_time)||stamp(p.latest_time)||stamp(p.order_time);
+   if(!hiding&&p.g==='done'&&days!==-1&&(!days||!p.t||p.t<Date.now()-days*86400000))continue;
+   if(query&&![p.title,p.note,p.carrier,p.tracking_number,p.pickup_station].some(v=>v?.toLowerCase().includes(query)))continue;
+   candidates.push(p)
+  }
+ }
+ const seen=new Set();
+ return candidates.sort((a,b)=>b.t-a.t||Number(!!b.pickup_code)-Number(!!a.pickup_code)).filter(p=>{
+  const id=p.tracking_number?.toUpperCase();
+  if(!id||hiding||id.includes('*'))return true;
+  if(seen.has(id))return false;
+  seen.add(id);return true;
+ }).sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
+}
+function render(){
+ const accounts=page==='accounts',map=page==='map';
+ const all=data.accounts;
+ if(!all.some(a=>a.id===filter))filter='';
+ for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
+ $('#headline').textContent=accounts?'账号管理':map?'物流地图':'我的包裹';
+ $('#meta').textContent=all.length?all.length+' 个账号　·　每 '+data.interval+' 分钟同步'+(data.busy.length?'　·　正在同步 '+data.busy.length+' 个账号':'　·　最近同步 '+(date(Math.max(...all.map(a=>a.last||0)))||'暂无')):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
+ $('#dashboard').hidden=accounts;$('#accounts').hidden=!accounts;
+ $('#ha').hidden=!accounts;
+ $('#refresh').hidden=!all.length;
+ $('#refresh').textContent=data.busy.length?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
+ $('#add').textContent='＋ 添加账号';
+ $('#account').innerHTML=opt('','全部账号',filter)+all.map(a=>opt(a.id,a.name,filter)).join('');
+ const bad=all.filter(a=>a.state!=='ok'&&(!filter||a.id===filter));
+ $('#alert').hidden=accounts||!bad.length;
+ $('#alert').textContent=bad.map(a=>a.name+' · '+states[a.state]).join('　')+'　查看账号 →';
+ $('#alert').onclick=()=>nav('accounts');
+ $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏';
+ view?.dispose();view=null;version++;
+ $('#map').replaceChildren();$('#list').replaceChildren();$('#accounts').replaceChildren();
+ if(accounts){renderAccounts();return}
+ const list=rows();
+ $('#totals').innerHTML=Object.entries(groups).map(([k,v])=>'<button class="total '+(k===group?'active':'')+'" data-group="'+k+'"><span>'+v+'</span><strong>'+list.filter(p=>k==='all'||p.g===k).length+'</strong></button>').join('');
+ for(const el of document.querySelectorAll('.total'))el.onclick=()=>{group=el.dataset.group;render()};
+ const show=list.filter(p=>group==='all'||p.g===group);
+ $('#layout').classList.toggle('split',map);$('#map').hidden=!map;
+ if(!show.length)empty($('#list'),!all.length);
+ const entries=show.map(p=>{
+  const node=document.createElement('article');
+  node.className='parcel';
+  node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
+    (p.pickup_code?'<div class="pickup">取件码 <b>'+esc(p.pickup_code)+'</b></div>':'')+
+    '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
+  node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
+  node.onclick=e=>{if(!e.target.closest('button'))map?view?.locate(p):detail(p)};
+  $('#list').append(node);
+  return {id:p.entry_id+':'+p.parcel_id,title:p.note||p.title,parcel:p,node,image:p.image_url,eta:p.estimated_delivery}
+ });
+ if(map)showMap(entries,version);
+}
+function photo(p){
+ return '<div class="photo"><svg viewBox="0 0 240 222"><use href="#box"/></svg>'+(p.image_url?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+esc(p.image_url)+'">':'')+'</div>'
+}
+document.addEventListener('error',e=>{if(e.target.matches?.('.photo img'))e.target.remove()},true);
+function tag(p){
+ return '<div class="line"><span class="badge '+p.g+'">'+(labels[p.canonical_status]||'其他')+'</span>'+(!p.a.enabled||!['ok','partial'].includes(p.a.state)?'<small>上次记录</small>':'')+'</div>'
+}
+function empty(node,first){
+ node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+(first?'把第一个账号接进来':'这里暂时没有包裹')+'</h2><p>'+(first?'连接已有购物或快递账号，自动同步包裹和取件信息。':'换个筛选条件，或稍后再同步。')+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
+ node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=false;group='all';$('#search').value='';$('#retention').value='-1';render()}}
+}
+async function showMap(entries,gen){
+ const box=$('#map');
+ box.innerHTML='<div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div>';
+ try{
+  const mounted=await mountMap(box,entries,{version:1,current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
+  if(gen===version)view=mounted;else mounted?.dispose()
+ }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
+}
+
+function detail(p){
+ const params={id:p.entry_id,parcel:p.parcel_id};
+ panel('包裹详情','<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.title)+'</h3><small>'+esc(p.a.name)+' · '+esc(p.carrier||sites[p.a.site])+'</small></div></div>'+
+ (p.tracking_number?'<button id="copy" class="soft">复制单号　'+esc(p.masked_tracking_number)+'</button>':'')+
+ (p.pickup_code?'<button id="code" class="pickup">复制取件码　<b>'+esc(p.pickup_code)+'</b></button>':'')+
+ '<p>'+esc([p.pickup_station,p.estimated_delivery,p.latest_event].filter(Boolean).join(' · '))+'</p>'+
+ '<div class="edit"><input id="note" maxlength="100" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
+ '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">更新轨迹</button>':'')+'</div><div id="timeline"></div>');
+ function trace(events){$('#timeline').innerHTML=events?.length?events.map(e=>'<div class="event"><small>'+esc([date(e.time)||e.time,e.location].filter(Boolean).join(' · '))+'</small><div>'+esc(e.text)+'</div></div>').join(''):'<p>平台尚未返回可用轨迹。</p>'}
+ trace(p.timeline);
+ for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
+  if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
+ }
+ $('#saveNote').onclick=e=>run(async()=>{await api('note',{...params,text:$('#note').value});toast('备注已保存');await update()},e.currentTarget);
+ $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
+ if($('#track'))$('#track').onclick=e=>run(async()=>{const el=$('#timeline');const out=await api('timeline',params);if(el.isConnected)trace(out.events);await update()},e.currentTarget)
+}
+function renderAccounts(){
+ if(!data.accounts.length)return empty($('#accounts'),true);
+ for(const a of data.accounts){
+  const card=document.createElement('article');card.className='account';
+  const busy=data.busy.includes(a.id);
+  card.innerHTML='<div class="line"><span class="site '+a.site+'">'+sites[a.site]+'</span><span class="badge '+(a.state!=='ok'?'other':'')+'">'+(busy?'同步中':!a.enabled?'已暂停':states[a.state])+'</span></div>'+
+   '<h2>'+esc(a.name)+'</h2><small>'+methods[a.method]+' · '+a.rows.length+' 条记录</small><p>上次成功　'+(date(a.last)||'暂无')+
+   '<br>凭据更新　'+(date(a.changed)||'暂无变化')+'</p><p class="warn">'+esc(a.message)+'</p>'+
+   '<div class="btns"><button data-do="sync">同步</button><button data-do="login">重新登录</button><button data-do="edit">设置</button></div>';
+  card.querySelector('[data-do=sync]').onclick=e=>run(()=>sync(a.id),e.currentTarget);
+  card.querySelector('[data-do=login]').onclick=()=>add(a);
+  card.querySelector('[data-do=edit]').onclick=()=>edit(a);
+  $('#accounts').append(card)
+ }
+}
+function edit(a){
+ panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
+ $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked});modal.close();await update()},e.currentTarget);
+ $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
+}
+function add(a){
+ panel(a?'重新登录':'添加账号','<label>快递平台<select id="site" '+(a?'disabled':'')+'>'+Object.entries(sites).map(([k,v])=>opt(k,v,a?.site)).join('')+'</select></label>'+
+ '<label>账号名称<input id="name" maxlength="36"></label><div id="modes" class="btns"></div><div id="method"></div><p class="fine">仅添加本人或获授权的账号。登录资料保存在当前 NAS 上，请勿向他人提供访问码。</p>');
+ const site=$('#site'),name=$('#name');
+ function select(){
+  const key=site.value;
+  name.value=a?.name||'我的'+sites[key];
+  $('#modes').innerHTML=modes[key].map(k=>'<button data-mode="'+k+'">'+methods[k]+'</button>').join('');
+  function use(k){
+   for(const btn of $('#modes').children)btn.classList.toggle('active',btn.dataset.mode===k);
+   const tips={jd:'请用京东 App 扫码，进入国内站「我的订单」。',pdd:'在拼多多订单页选择官网提供的授权入口。仅支持扫码或点击确认。',taobao:'使用手机淘宝扫码确认，授权后保存。',cainiao:'菜鸟包裹通过淘宝物流页授权，请用对应淘宝账号。',xiaomi:'用小米账号扫码授权小米快递。'};
+   const keys={jd:'京东国内站订单页完整 Cookie，含 pin 和 thor，或 pt_pin 和 pt_key。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
+   const urls={jd:'https://order.jd.com/center/list.action',pdd:'https://mobile.yangkeduo.com/orders.html',taobao:'https://h5.m.taobao.com/mlapp/olist.html',cainiao:'https://h5.m.taobao.com/mlapp/olist.html',xiaomi:'https://account.xiaomi.com/'};
+   $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p><a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a><label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
+    k==='sms'?'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>':
+    '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
+    (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码'})[k]+'</button>';
+   $('#start').onclick=e=>run(async()=>{
+    if(!name.value.trim())throw Error('请填写账号名称');
+    const args={site:key,id:a?.id||'',name:name.value,method:k};
+    const el=e.currentTarget;el.textContent=k==='web'?'正在启动浏览器，请稍候…':'正在连接…';
+    const started=Date.now();
+    const progress=k==='web'?setInterval(()=>{
+     el.textContent='正在打开官网 · '+Math.floor((Date.now()-started)/1000)+' 秒'
+    },1000):null;
+    try{
+     if(k==='cookie'){
+      if(!$('#cookie').value.trim())throw Error('请填写 Cookie');
+      await api('import',{...args,text:$('#cookie').value});modal.close();toast('已验证并同步');await update();return
+     }
+     const gen=flowGeneration;
+     const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
+     if(!modal.open||gen!==flowGeneration){await api('close',{token:out.token});return}
+     token=out.token;
+     workspace(k,key,out,tips[key])
+    }finally{clearInterval(progress);el.textContent='再次尝试'}
+   },e.currentTarget)
+  }
+  for(const btn of $('#modes').children)btn.onclick=()=>use(btn.dataset.mode);
+  use(modes[key].includes(a?.method)?a.method:modes[key][0])
+ }
+ site.onchange=select;select()
+}
+function workspace(mode,key,out,tip){
+ const id=token,web=mode==='web';
+ modal.classList.toggle('browser',web&&key!=='pdd');
+ panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
+  web?'<div class="line webnav"><span id="host">正在连接官网…</span><button class="link" id="zoomQr" hidden>放大扫码</button><button class="link" id="home">返回订单页</button></div>'+
+  '<div id="loading" role="status">正在加载登录页，请稍候…</div><img hidden class="frame" id="frame" alt="官网授权页面"><canvas id="bigQr" width="480" height="480" hidden aria-label="京东官网扫码区域"></canvas>'+
+  '<p class="fine">'+tip+' 若平台要求输入密码或验证，请关闭并使用其他登录方式。</p>':
+  '<img class="qr" alt="扫码登录" src="data:image/png;base64,'+out.image+'"><p>'+tip+'</p>')+
+  '<div class="line"><p role="status" id="status">'+(mode==='qr'?'等待扫码':web?'等待官网画面':'确认后请保存登录状态')+'</p><button class="soft" id="retry" hidden>重试画面</button><button class="primary" id="commit" '+(mode==='sms'?'':'disabled')+'>保存并同步</button></div>');
+ const state=$('#status'),save=$('#commit');
+ const frame=$('#frame'),zoom=$('#zoomQr'),big=$('#bigQr'),retry=$('#retry'),loading=$('#loading');
+ let last=0,waiting=false,frameBusy=false,failures=0,box=null,enlarge=window.innerWidth<700;
+ function showFrame(){
+  const crop=box&&enlarge;
+  zoom.hidden=!box;zoom.textContent=crop?'查看完整官网':'放大扫码';
+  frame.hidden=!!crop;big.hidden=!crop;loading.hidden=true;
+  if(!crop)return;
+  const ctx=big.getContext('2d');
+  ctx.imageSmoothingEnabled=false;ctx.fillStyle='white';ctx.fillRect(0,0,480,480);
+  ctx.drawImage(frame,...box,24,24,432,432)
+ }
+ function pending(slow){
+  failures++;
+  retry.hidden=failures<2;save.disabled=true;
+  frame.hidden=big.hidden=zoom.hidden=loading.hidden=true;
+  loading.textContent=failures>=6?'官网画面暂时不可用，请重试画面或返回订单页。':slow?'官网响应较慢，正在重新获取画面…':'正在等待官网显示登录内容…';
+  loading.hidden=false;
+  state.textContent=failures>=6?'已暂停自动重试':'正在自动重试 · '+failures+'/6';
+  if(failures<6)poll=setTimeout(tick,Math.min(4000,1000*failures))
+ }
+ async function tick(extra={}){
+  if(!id||token!==id||waiting)return;
+  if(frameBusy){if(extra.x!==undefined||extra.home)setTimeout(()=>tick(extra),180);return}
+  frameBusy=true;clearTimeout(poll);
+  try{
+   if(web){
+    const ctrl=new AbortController(),deadline=setTimeout(()=>ctrl.abort(),extra.home?57000:24000);
+    let r;
+    try{r=await api('frame',{token:id,...extra},ctrl.signal)}finally{clearTimeout(deadline)}
+    if(id!==token||waiting)return;
+    if(r.url)$('#host').textContent=r.url;
+    if(r.stage==='authorized'){
+     frame.hidden=big.hidden=zoom.hidden=retry.hidden=true;loading.hidden=false;
+     loading.textContent='已收到京东登录授权。请点击「保存并同步」核对国内订单。';
+     state.textContent='无需再次扫码';save.disabled=false;
+     return
+    }
+    if(r.pending){pending(r.slow);if(r.redirect)loading.textContent='正在确认京东国内站授权…';return}
+    frame.src='data:image/jpeg;base64,'+r.image;
+    await frame.decode();
+    if(id!==token||waiting)return;
+    box=r.box;failures=0;retry.hidden=true;save.disabled=false;
+    showFrame();
+    state.textContent=r.scanned?'已扫码，请在京东 App 确认登录。已确认请稍候。':box?'请用京东 App 扫码并在手机上确认':'完成官网授权后，请保存并同步。';
+   }else{
+    const r=await api('check',{token:id});
+    if(id!==token)return;
+    if(r.status==='CONFIRMED'){state.textContent='已确认，请保存';save.disabled=false;return}
+    if(['CANCELED','CANCELLED','EXPIRED','LOCAL_TIMEOUT'].includes(r.status)){state.textContent='二维码已失效，请关闭后重试。';return}
+    state.textContent=r.status==='SCANED'||r.status==='SCANNED'?'请在手机确认':'等待扫码'
+   }
+   if(id===token&&!waiting)poll=setTimeout(tick,web?1250:3000)
+  }catch(e){
+   if(token!==id||waiting)return;
+   if(web&&(!e.status||e.status>=500)){pending(true);return}
+   if(web){retry.hidden=false;frame.hidden=big.hidden=zoom.hidden=loading.hidden=true;save.disabled=true}
+   state.textContent=e.message
+  }
+  finally{frameBusy=false}
+ }
+ if(web){
+  zoom.onclick=()=>{enlarge=!enlarge;showFrame()};
+  retry.onclick=()=>{failures=0;retry.hidden=true;state.textContent='重新获取中…';tick()};
+  $('#home').onclick=()=>{failures=0;tick({home:true})};
+  $('#frame').onclick=e=>{const b=e.target.getBoundingClientRect();tick({x:Math.floor((e.clientX-b.left)*out.width/b.width),y:Math.floor((e.clientY-b.top)*out.height/b.height)})};
+  $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
+ }
+ if(mode!=='sms')tick();
+ save.onclick=()=>run(async()=>{
+  waiting=true;clearTimeout(poll);state.textContent='正在核对账号和订单…';
+  const start=Date.now(),progress=setInterval(()=>{state.textContent='正在核对订单 · '+Math.floor((Date.now()-start)/1000)+' 秒，请勿重复扫码'},1000);
+  try{
+   const result=await api('save',{token:id,code:$('#sms')?.value});
+   if(id===token){token='';modal.close();toast('账号已保存，读取到 '+result.count+' 条记录。'+(result.message||''))}
+   await update()
+  }catch(e){state.textContent=e.message+' 可关闭后重试。';throw e}
+  finally{clearInterval(progress);waiting=false;if(web&&id===token&&modal.open)poll=setTimeout(tick,1500)}
+ },save)
+}
+$('#ha').onclick=e=>run(async()=>{
+ const info=await api('ha_status');
+ if(page==='accounts'&&!$('#main').hidden)bridgePanel(info)
+},e.currentTarget);
+function bridgePanel(info){
+ panel('接入 Home Assistant',
+  '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
+  '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
+  '<label>Docker 地址<input id="haAddress" readonly></label>'+
+  (info.active?'<p>已有令牌 · '+(info.details?'含包裹摘要和取件码':'仅状态和数量')+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
+  (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+
+  '<label class="check"><input id="haDetails" type="checkbox" '+(info.details?'checked':'')+'> 包含商品名、图片、城市路线、脱敏运单、驿站及取件码</label>'+
+  '<p class="fine">明细对有实体读取权限的人可见。权限在生成令牌时生效。重新生成或撤销会让旧令牌立即失效。</p>'+
+  '<div class="bridge-buttons">'+(info.key?'<button id="haCopy" class="primary">复制令牌</button>':'')+
+  '<button id="haCreate" '+(!info.key?'class="primary"':'')+'>'+(info.active?'重新生成':'生成只读令牌')+'</button>'+
+  (info.active?'<button class="danger" id="haRevoke">撤销</button>':'')+'</div>');
+ $('#haAddress').value=location.origin;
+ if(info.key){
+  const key=$('#haKey');key.value=info.key;
+  $('#haCopy').onclick=async()=>{
+   key.focus();key.select();
+   try{await navigator.clipboard.writeText(key.value);toast('已复制只读令牌')}
+   catch{toast('令牌已选中，请手动复制')}
+  }
+ }
+ const active=$('#haCreate');
+ async function change(path){
+  if(info.active&&!confirm('旧令牌将立即失效，确定继续吗？'))return;
+  const result=await api(path,{details:$('#haDetails').checked});
+  if(modal.open&&active.isConnected)bridgePanel(result)
+ }
+ active.onclick=()=>run(()=>change('ha_create'),active);
+ if(info.active)$('#haRevoke').onclick=e=>run(()=>change('ha_revoke'),e.currentTarget)
+}
+update().catch(()=>lock());
+setInterval(()=>{if(!$('#main').hidden&&!modal.open&&!document.hidden)update(true).catch(()=>{})},6000);

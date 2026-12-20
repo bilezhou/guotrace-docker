@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>裹迹 · 我的快递</title>
+<link rel="icon" href="/guotrace/guotrace-logo.png"><link rel="stylesheet" href="/guotrace/style.css">
+<script type="module" src="/guotrace/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.25" fill="#95e2d1" opacity=".26"/></pattern>
+ <linearGradient id="face" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#ffdd96"/><stop offset="1" stop-color="#efa45e"/></linearGradient>
+ <symbol id="box" viewBox="0 0 240 222">
+  <path d="M12 54 117 6l112 48-105 54Z" fill="#ffe6b3"/>
+  <path d="m12 54 112 54v106L12 158Z" fill="url(#face)"/>
+  <path d="M124 108 229 54v104l-105 56Z" fill="#d78946"/>
+  <path d="m51 36 30-13 110 51-30 15Z" fill="#fffbec"/>
+  <path d="m161 89 30-15v39l-8-1-7 8-7-1-8 9Z" fill="#ffe5c3"/>
+  <path d="m35 94 59 30v43l-59-30Z" fill="#fffcf4"/>
+  <path stroke="#24565c" stroke-width="3" d="M43 107l39 20m-39-12 23 12m-23-4v10m5-8v10m5-7v10m7-7v10m5-8v10m7-7v10m5-8v10m5-7v10"/>
+  <path d="m19 70 91 44" stroke="#fff1c8" opacity=".45" stroke-width="3"/>
+ </symbol>
+ <symbol id="scene" viewBox="0 0 500 300">
+  <path fill="url(#dots)" d="M8 4h484v279H8z"/>
+  <path fill="none" d="M0 232C82 264 163 191 126 132 91 82 44 150 105 162 224 187 231 10 375 80" stroke="#8fe3d1" stroke-width="3" stroke-dasharray="7 8" stroke-linecap="round"/>
+  <ellipse cx="263" cy="255" rx="145" ry="22" fill="#052f35" opacity=".32"/>
+  <use href="#box" x="137" y="55" width="213" height="200"/>
+  <use href="#box" x="264" y="146" width="130" height="126"/>
+  <path fill="#67edd3" d="M378 42a37 37 0 1 0-74 0q0 27 37 66 37-39 37-66"/>
+  <circle cx="341" cy="42" r="14" fill="#07565a"/>
+  <path stroke="#fbcc83" stroke-width="4" stroke-linecap="round" d="M176 54v18m-9-9h18m229 54v16m-8-8h16"/>
+  <circle cx="100" cy="62" r="4" fill="#baf6e7"/><circle cx="442" cy="195" r="5" fill="#74cbbb"/>
+ </symbol>
+</defs></svg>
+<main id="gate" hidden>
+ <section class="welcome"><div class="brand"><img src="/guotrace/guotrace-logo.png" alt="">裹迹 <span>GuoTrace</span></div>
+ <svg viewBox="0 0 500 300" aria-hidden="true"><use href="#scene"/></svg>
+ <h1>全家的快递，一处查看。</h1><p>从下单到取件，随时查看每一站。</p></section>
+ <form id="unlock"><div class="kicker">GUOTRACE &nbsp; / &nbsp; NAS</div><h2>打开裹迹</h2>
+ <p>输入这台服务器的管理访问码。</p>
+ <label>访问码<input id="password" type="password" placeholder="请输入管理访问码" autocomplete="current-password" required></label>
+ <button class="primary" type="submit">进入包裹中心 <span>→</span></button>
+ <small>仅在可信的局域网内使用。访问码与购物平台的密码无关。</small></form>
+</main>
+<div id="main" hidden>
+<header class="top"><div class="wrap">
+ <div class="brand"><img src="/guotrace/guotrace-logo.png" alt="">裹迹 <span>GuoTrace</span></div>
+ <nav><button data-page="list">我的包裹</button><button data-page="map">物流地图</button><button data-page="accounts">账号管理</button></nav>
+ <button id="lock" class="soft">锁定</button></div></header>
+<main class="wrap">
+ <div class="headline"><div><h1 id="headline"></h1><p id="meta"></p></div>
+ <div class="actions"><button id="ha" hidden>接入 HA</button><button id="refresh">刷新全部</button><button id="add" class="primary">添加账号</button></div></div>
+ <div id="alert" hidden></div>
+ <div id="accounts" hidden></div>
+ <section id="dashboard">
+ <div id="totals"></div>
+ <div class="filters">
+ <div class="search"><input id="search" type="search" aria-label="搜索" placeholder="搜索商品、备注、快递公司或单号"></div>
+ <select id="account" aria-label="账号筛选"></select>
+ <select id="retention" aria-label="结束订单保留时间"><option value="0">仅未完成</option><option value="3">完成 3 天内</option><option value="7">完成 7 天内</option><option value="14" selected>完成 14 天内</option><option value="30">完成 30 天内</option><option value="-1">全部时间</option></select>
+ <button id="hidden">已隐藏</button>
+ </div>
+ <div id="layout"><div id="map" hidden></div><div id="list"></div></div>
+ </section>
+ <footer>GuoTrace &nbsp; · &nbsp; Docker 0.1.1 <span>数据保存在本机</span></footer>
+</main>
+</div>
+<dialog id="modal"><header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header><div id="content"></div></dialog>
+<div id="toast" hidden role="status"></div>
+</body></html>
