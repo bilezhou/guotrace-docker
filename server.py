@@ -31,7 +31,7 @@ NOW = lambda: int(time.time())
 
 def visible(account):
     return {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message', 'rows',
-                                       'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt')}
+                                       'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
 
 
 class Manager:
@@ -226,7 +226,8 @@ class Manager:
             if action == 'edit':
                 name = str(data.get('name', '')).strip()[:36] or account['name']
                 enabled = data.get('enabled',account['enabled']) is True
-                self.store.put(aid, {**account, 'name':name, 'enabled':enabled})
+                follow = data.get('follow_all',account.get('follow_all',False)) is True
+                self.store.put(aid, {**account, 'name':name, 'enabled':enabled, 'follow_all':follow})
                 return {}
             pid = data.get('parcel')
             row = next((r for r in account['rows'] if r['parcel_id']==pid), None)
@@ -243,6 +244,17 @@ class Manager:
                 updated = [{**r, 'timeline':events} if r['parcel_id']==pid else r for r in account['rows']]
                 self.store.put(aid, {**account,'rows':updated})
                 return {'events':events}
+            if action == 'watch':
+                watch = dict(account.get('watch', {}))
+                value = data.get('value')
+                if value is None:
+                    watch.pop(pid, None)
+                elif isinstance(value, bool):
+                    watch[pid] = value
+                else:
+                    raise Notice('无效的关注设置。')
+                self.store.put(aid, {**account, 'watch':watch})
+                return {}
             if action == 'note':
                 notes = dict(account.get('notes', {}))
                 text = str(data.get('text', '')).strip()[:100]
@@ -346,7 +358,7 @@ def build(manager, digest, host, port):
         return result
 
     async def health(request):
-        return web.json_response({'status':'ok','version':'0.1.1'})
+        return web.json_response({'status':'ok','version':'0.2.0'})
 
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
@@ -357,7 +369,7 @@ def build(manager, digest, host, port):
         if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
             raise web.HTTPUnauthorized()
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
-                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.1.1.zip"'})
+                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.0.zip"'})
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
     app.cleanup_ctx.append(manager.lifecycle)

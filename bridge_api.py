@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 from pathlib import Path
+import re
 import secrets
 import ssl
 import time
@@ -20,12 +21,51 @@ FIELDS = ('parcel_id', 'title', 'carrier', 'masked_tracking_number', 'canonical_
           'route_cities', 'predicted_cities', 'next_station_eta')
 
 
+# Reuse the offline map index. Never send raw location or route text to HA.
+_CITIES = json.loads((Path(__file__).parent / "static/guotrace-atlas.json").read_text("utf-8"))["cities"]
+_PLACE = re.compile("|".join(re.escape(n) for n in sorted(_CITIES, key=len, reverse=True)
+                              if re.fullmatch("[一-鿿]+", n)))
+_ONWARD = re.compile("发往|前往|开往|寄往|去往|运往|送往|将到达|即将|目的地|下一站|预计|预估")
+_END = re.compile("地址|电话|收件|发件人|寄件人|联系|热线|客服|如有|签收人")
+
+
+def city(text, structured=False):
+    line = _END.split(str(text or "")[:180], 1)[0].strip()
+    for match in _PLACE.finditer(line):
+        before, after = line[:match.start()], line[match.end():]
+        if re.match("大道|街|路|公路|巷|小区|大学|银行|酒店|公寓|花园|大厦|公司|航空|商城", after):
+            continue
+        if ((structured and not before and not after)
+                or re.match(r"市|分拨|转运|中转|物流|分拣|集散|处理|快递|网点|中心|机场|】|\]", after)
+                or re.search(r"(离开|抵达|到达|发自|运抵|已到|寄自)[\s【\[（(]*$", before)):
+            return match[0]
+    return ""
+
+
+def city_route(row):
+    scans = []
+    for name in (row.get("route_cities") or [])[:64]:
+        if place := city(name, True):
+            if not scans or scans[-1] != place:
+                scans.append(place)
+    events = [] if scans else list(reversed((row.get("timeline") or [])[:64]))
+    events.append({"text":row.get("latest_event"), "location":row.get("latest_location")})
+    for event in events:
+        text, _, future = str(event.get("text") or "").partition("发往")
+        place = city(_ONWARD.split(text, 1)[0])
+        if not place and not future and not _ONWARD.search(text):
+            place = city(_ONWARD.split(str(event.get("location") or ""), 1)[0], True)
+        if place and (not scans or scans[-1] != place):
+            scans.append(place)
+    return scans[-64:]
+
+
 def bridge_zip():
     source = Path(__file__).parent / 'bridge'
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
         for p in sorted(source.rglob('*')):
-            if p.is_file() and p.suffix in {'.py', '.json', '.md', '.js'} and not p.is_symlink():
+            if p.is_file() and p.suffix in {'.py', '.json', '.md', '.js', '.yaml'} and not p.is_symlink():
                 archive.write(p, p.relative_to(source))
         prefix = 'custom_components/guotrace_bridge/frontend/'
         assets = source.parent / 'static'
@@ -73,6 +113,10 @@ class Bridge:
 
     def snapshot(self, accounts):
         details = self.state.get('details', False)
+        def alias(value):
+            # Same shipment across accounts gets one opaque ID for this access grant.
+            return hmac.new(self.state['digest'].encode(), value.encode(), 'sha256').hexdigest()[:24]
+
         groups = []
         merged = {}
         cutoff = time.time() - 14*86400
@@ -89,21 +133,36 @@ class Bridge:
                 stamp = dt.timestamp() if dt else 0
                 if label == 'done' and stamp < cutoff:
                     continue
+                number = (row.get('tracking_number') or '').strip().upper()
+                unique = number if number and '*' not in number else None
                 item = {'group':label}
                 if details:
                     item.update({k:row.get(k,'') for k in FIELDS})
+                    item['route_cities'] = city_route(row)
+                    for key in ("origin_city", "destination_city"):
+                        item[key] = city(row.get(key), True)
+                    item['predicted_cities'] = [name for x in (row.get("predicted_cities") or [])[:64]
+                                                if (name := city(x, True))]
                     image = urlsplit(row.get('image_url') or '')
                     if image.scheme == 'https' and not image.username and not image.query:
                         item['image_url'] = image._replace(fragment='').geturl()
                     item['account'] = a['name']
+                    item['entry_id'] = a['id']
+                    pid = row.get('parcel_id') or str(n)
+                    item['watch_id'] = 'gt_' + alias("track:" + unique if unique else f"row:{a['id']}:{pid}")
+                    item['followed'] = a.get('watch', {}).get(pid, a.get('follow_all', False)) is True
+                    if row.get('latest_event'):
+                        item['scan_ref'] = alias("scan:" + row['latest_event'])
                     if label == 'ready_for_pickup':
                         item.update({k:row.get(k,'') for k in ('pickup_station','pickup_code')})
                 items.append(item)
-                number = (row.get('tracking_number') or '').strip().upper()
-                unique = number if number and '*' not in number else (a['id'],n)
+                unique = unique or (a['id'], n)
                 rank = (stamp, bool(row.get('pickup_code')))
-                if unique not in merged or rank > merged[unique][0]:
+                previous = merged.get(unique)
+                if not previous or rank > previous[0]:
                     merged[unique] = (rank, dict(item, entry_id=a['id']))
+                if details and previous:
+                    merged[unique][1]['followed'] = item['followed'] or previous[1]['followed']
             groups.append(group)
         return {'schema':1, 'instance':self.state['instance'], 'details':details, 'accounts':groups,
                 'items':[v[1] for v in merged.values()]}

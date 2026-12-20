@@ -1,10 +1,10 @@
-# 裹迹 · Docker 独立版 0.1.1
+# 裹迹 · Docker 独立版 0.2.0
 
-[下载 Docker 版 ZIP](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip) · [接入 HA](#接入说明) · [更新日志](CHANGELOG.md) · [版本对照](https://github.com/bilezhou/homeassistant-guotrace#版本对照) · [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md)
+[下载 Docker 版 ZIP](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip) · [接入 HA](#接入说明) · [侧边栏地图和提醒蓝图](automation.md) · [更新日志](CHANGELOG.md) · [版本对照](https://github.com/bilezhou/homeassistant-guotrace#版本对照) · [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md)
 
 个人局域网使用的单容器包裹中心。无需 Home Assistant、安卓模拟器、额外数据库或浏览器容器。与 HA 集成各自运行，账号、备注和隐藏记录互不共享。
 
-已有 NAS 并希望网页独立运行，可以选本版。内置浏览器启动时需要额外内存，容器默认内存上限为 1280 MiB。如果更看重原版追踪蓝图和个人备注，请先了解原集成的功能和停维状态。
+已有 NAS 并希望网页独立运行，可以选本版。内置浏览器启动时需要额外内存，容器默认内存上限为 1280 MiB。需要在 HA 里查看地图或设置通知，安装随附的「裹迹 Docker」连接器即可。原集成的个人备注和自动化需要单独处理。
 
 ## 可以做什么
 
@@ -60,6 +60,15 @@ Docker 独立管理平台登录。HA 只需安装一次随附连接器，随后�
 
 令牌仅用于 `GET /api/v1/parcels`，不能操作账号或获取登录资料。令牌带有本机证书指纹，连接器在发送请求前校验证书。每台 Docker 只保留一个有效令牌，可在网页撤销。重新生成后，在 HA 里重新配置连接器。证书更换时，请先核对新的证书指纹再生成令牌。网络中断时 HA 显示不可用，Docker 平台授权过期时保留旧结果，可查看账号传感器的 `sync_state` 和 `last_sync`。
 
+### 侧边栏地图和提醒蓝图
+
+连接器 0.2.0 会添加「裹迹 Docker」侧边栏，并将两份蓝图放入 HA。已经有同名的旧版 Docker 仪表盘时会保留原入口。默认不启用任何自动化。
+
+- **只看件数**　使用「新增待取件提醒」，待取数上升时通知。
+- **逐件跟踪**　使用包含明细的令牌，选择「包裹动态提醒」。支持全部账号去重、单账号、只看已关注或指定包裹。可选小爱音箱、TTS、手机、邮件和自定义动作，支持跨午夜勿扰。
+
+[按步骤设置地图、关注和提醒](automation.md) · [从 0.1.1 升级](automation.md#升级)
+
 ### 把卡片放上仪表盘
 
 ![HA 连接器地图卡片示意，使用虚构包裹](dashboard-example.png)
@@ -78,7 +87,7 @@ card_height: 360
 
 1. 备份 HA 配置和原有卡片。先在 Docker 添加账号，对照官方订单页核对包裹和取件码。
 2. 在 Docker 下载连接器并按上面的步骤接入。它与原集成使用不同的域名标识，可并存验证。检查 HA 里的数量、各账号状态与自动化所需字段。
-3. 把旧卡片换成 `custom:guotrace-docker-card`，重新选择自动化使用的传感器。连接器不会触发旧版追踪蓝图的专用事件。
+3. 把旧卡片换成 `custom:guotrace-docker-card`，重新选择自动化使用的传感器。请用随附的 Docker 版蓝图新建提醒，原集成的自动化不会自动迁移。
 4. 确认新卡片可用后，在「设备与服务」移除旧版账号，按原安装方式卸载旧集成。请保留「裹迹 Docker」连接器。
 
 ## 常见问题
@@ -94,7 +103,7 @@ card_height: 360
 - 健康检查为 GET /health，不返回用户资料。修改 .env 的 INTERVAL（15 至 1440 分钟）或 PORT 后执行 docker compose up -d。更新代码后执行 docker compose up -d --build。
 - 数据位于 Compose 命名卷 guotrace_private，挂载到 /data。更换目录时保留 Compose 项目名和卷。先停服务再备份整个卷及 .env。不要执行 docker compose down -v。更换证书前核对服务器身份。丢失访问码时可在另一个空目录生成新配置，只替换原 .env 的 ADMIN_SHA256，随后重建容器。
 - 内置单管理员，所有持码者都能看到全部包裹及取件信息。只允许可信局域网使用，勿映射公网。应用记录加密落盘，密钥和记录同卷，浏览器资料另由目录权限保护。NAS 管理员及完整备份持有者可访问这些信息。商品图片可能由客户端从平台加载。容器使用非 root 用户、只读根文件系统、丢弃 Linux 能力。容器内 Chromium 未启用自身沙箱，登录工作区限制为对应平台域名，只操作物流相关页面。
-- 运行测试可在安装 requirements.txt 后执行 python -m unittest discover -s tests -v。tests/ui_smoke.py 还需要本机 Chromium 或 Edge，可用 TEST_BROWSER_BIN 指定路径。测试使用虚构数据，无需登录平台。
+- 运行测试可在安装 requirements.txt 后执行 python -m unittest discover -s tests -v。tests/ui_smoke.py 和 tests/panel_smoke.py 还需要本机 Chromium 或 Edge，可用 TEST_BROWSER_BIN 指定路径。测试使用虚构数据，无需登录平台。
 
 ## 来源
 

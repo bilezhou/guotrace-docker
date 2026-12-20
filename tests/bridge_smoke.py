@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from datetime import timedelta
 import zipfile
 import sys
 import tempfile
@@ -53,15 +54,107 @@ async def core():
             assert status.state == "1", status.state
             assert status.attributes["parcels"][0]["pickup_code"]=="DEMO-123"
             print("HA",__version__,"TLS verification + config + sensors + pickup OK",flush=True)
+            await check_automations(hass, entry, key, entities, temp)
             flow = await api.async_init("guotrace_bridge", context={"source":SOURCE_RECONFIGURE,"entry_id":entry.entry_id})
             result = await api.async_configure(flow["flow_id"],user_input=settings)
             assert result["type"]=="abort" and result["reason"]=="reconfigure_successful"
             await hass.async_block_till_done()
             assert hass.states.get(key).state=="1"
             assert await hass.config_entries.async_unload(entry.entry_id)
-            print("Reconfigure and unload OK",flush=True)
+            from homeassistant.components.frontend import DATA_PANELS
+            assert "guotrace-docker" not in hass.data[DATA_PANELS]
+            from homeassistant.components import frontend
+            frontend.async_register_built_in_panel(hass, "lovelace", sidebar_title="裹迹 Docker",
+                                                   frontend_url_path="guotrace-packages")
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            assert "guotrace-docker" not in hass.data[DATA_PANELS]
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert "guotrace-packages" in hass.data[DATA_PANELS]
+            print("Reconfigure, unload and preserving existing sidebar OK",flush=True)
         finally:
             await hass.async_stop(force=True)
+
+
+async def check_automations(hass, entry, pickup, entities, temp):
+    import copy
+    from homeassistant import setup
+    from homeassistant.core import callback
+    from homeassistant.components import frontend
+    from custom_components.guotrace_bridge import install_blueprints
+    from custom_components.guotrace_bridge.changes import EVENT
+    installed = Path(temp) / "blueprints/automation/guotrace_bridge"
+    assert len(list(installed.glob("*.yaml"))) == 2
+    assert hass.data[frontend.DATA_PANELS]["guotrace-docker"].sidebar_title == "裹迹 Docker"
+    scope = next(e.entity_id for e in entities if e.unique_id.endswith("_all_all"))
+    record = []
+    @callback
+    def receive(call):
+        record.append(call.data["message"])
+    hass.services.async_register("test_sink", "notify", receive)
+    hass.services.async_register("notify", "mobile_app_lab", receive)
+    events = []
+    @callback
+    def collect(event):
+        events.append(event.data)
+    hass.bus.async_listen(EVENT,collect)
+    def rule(name, filename, **args):
+        return {"id":name,"alias":name, "use_blueprint":{
+            "path":"guotrace_bridge/"+filename+".yaml","input":args}}
+    def output(label):
+        return [{"action":"test_sink.notify","data":{"message":label}}]
+    from homeassistant.util import dt as dt_util
+    current = dt_util.now()
+    config = {"automation":[
+        rule("pickup","pickup_reminder",pickup_sensor=pickup,reminder_action=output("count")),
+        rule("watch","parcel_updates",scope_sensor=scope,watch_scope="followed",
+             watch_mode="progress",channels=["mobile","other"],mobile_actions="notify.mobile_app_lab",
+             reminder_action=output("follow")),
+        rule("pickup_event","parcel_updates",scope_sensor=scope,reminder_action=output("pickup")),
+        rule("wrong_id","parcel_updates",scope_sensor=scope,watch_ids="gt_missing",
+             reminder_action=output("wrong")),
+        rule("quiet","parcel_updates",scope_sensor=scope,quiet_enabled=True,
+             quiet_start=(current-timedelta(hours=1)).strftime("%H:%M:%S"),
+             quiet_end=(current+timedelta(hours=1)).strftime("%H:%M:%S"),reminder_action=output("loud")),
+    ]}
+    await hass.async_add_executor_job((Path(temp)/"configuration.yaml").write_text, json.dumps(config))
+    if "automation" in hass.config.components:
+        await hass.services.async_call("automation","reload",{},blocking=True)
+    else:
+        assert await setup.async_setup_component(hass,"automation",config)
+    await hass.async_block_till_done()
+    autos = hass.states.async_all("automation")
+    assert len(autos)==len(config["automation"]) and all(a.state=="on" for a in autos), [(a.entity_id,a.state) for a in autos]
+    assert not record and not events
+    co = entry.runtime_data
+    snapshot = copy.deepcopy(co.data)
+    row = dict(snapshot["items"][0],watch_id="gt_demo",parcel_id="second",followed=True)
+    snapshot["items"].append(row)
+    co.async_set_updated_data(copy.deepcopy(snapshot))
+    await hass.async_block_till_done()
+    assert set(record) == {"count","pickup","follow","1件快递可以取件了。"}, record
+    assert len(events)==1 and "DEMO-123" not in str(events)
+    record.clear()
+    row["scan_ref"] = "next"
+    co.async_set_updated_data(copy.deepcopy(snapshot))
+    await hass.async_block_till_done()
+    assert set(record)=={"follow","1件快递可以取件了。"}, record
+    record.clear()
+    co.async_set_updated_data(copy.deepcopy(snapshot))
+    await hass.async_block_till_done()
+    assert not record and len(events)==2
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+    co.async_set_update_error(UpdateFailed("fixture offline"))
+    await hass.async_block_till_done()
+    row["scan_ref"] = "restored"
+    co.async_set_updated_data(copy.deepcopy(snapshot))
+    await hass.async_block_till_done()
+    assert not record and len(events)==2
+    personal = installed / "pickup_reminder.yaml"
+    await hass.async_add_executor_job(personal.write_text,"# edited locally","utf8")
+    await hass.async_add_executor_job(install_blueprints,installed)
+    assert await hass.async_add_executor_job(personal.read_text,"utf8")=="# edited locally"
+    print("Sidebar, both blueprint automations, quiet hours, followed/ID scope, mobile sink, repeat and recovery OK",flush=True)
 
 
 async def fixture():

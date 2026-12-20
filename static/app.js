@@ -80,6 +80,7 @@ function rows(){
   if(filter&&a.id!==filter)continue;
   for(const row of a.rows){
    const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
+   p.followed=a.watch?.[row.parcel_id]??!!a.follow_all;
    if(p.hidden!==hiding)continue;
    const status=p.canonical_status;
    p.g=['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other');
@@ -127,7 +128,7 @@ function render(){
  const entries=show.map(p=>{
   const node=document.createElement('article');
   node.className='parcel';
-  node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
+  node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
     (p.pickup_code?'<div class="pickup">取件码 <b>'+esc(p.pickup_code)+'</b></div>':'')+
     '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
@@ -163,6 +164,7 @@ function detail(p){
  (p.tracking_number?'<button id="copy" class="soft">复制单号　'+esc(p.masked_tracking_number)+'</button>':'')+
  (p.pickup_code?'<button id="code" class="pickup">复制取件码　<b>'+esc(p.pickup_code)+'</b></button>':'')+
  '<p>'+esc([p.pickup_station,p.estimated_delivery,p.latest_event].filter(Boolean).join(' · '))+'</p>'+
+ '<label>HA 物流提醒<select id="watch">'+opt('auto','跟随账号设置（'+(p.a.follow_all?'已关注':'未关注')+'）',p.a.watch?.[p.parcel_id]==null?'auto':'')+opt('yes','★ 关注此包裹',p.a.watch?.[p.parcel_id]===true?'yes':'')+opt('no','不关注此包裹',p.a.watch?.[p.parcel_id]===false?'no':'')+'</select></label><p class="fine">在 HA 创建「裹迹 Docker · 包裹动态提醒」，选择「只提醒已关注」。关注后从下一次物流变化开始提醒。</p>'+
  '<div class="edit"><input id="note" maxlength="100" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
  '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">更新轨迹</button>':'')+'</div><div id="timeline"></div>');
  function trace(events){$('#timeline').innerHTML=events?.length?events.map(e=>'<div class="event"><small>'+esc([date(e.time)||e.time,e.location].filter(Boolean).join(' · '))+'</small><div>'+esc(e.text)+'</div></div>').join(''):'<p>平台尚未返回可用轨迹。</p>'}
@@ -170,6 +172,11 @@ function detail(p){
  for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
   if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
  }
+ $('#watch').onchange=e=>run(async()=>{
+  const value=e.target.value;
+  await api('watch',{...params,value:value==='auto'?null:value==='yes'});
+  await update();toast('关注设置已保存')
+ },e.currentTarget);
  $('#saveNote').onclick=e=>run(async()=>{await api('note',{...params,text:$('#note').value});toast('备注已保存');await update()},e.currentTarget);
  $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
  if($('#track'))$('#track').onclick=e=>run(async()=>{const el=$('#timeline');const out=await api('timeline',params);if(el.isConnected)trace(out.events);await update()},e.currentTarget)
@@ -190,8 +197,8 @@ function renderAccounts(){
  }
 }
 function edit(a){
- panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
- $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked});modal.close();await update()},e.currentTarget);
+ panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><label class="check"><input id="followAll" type="checkbox" '+(a.follow_all?'checked':'')+'>默认关注这个账号的全部包裹</label><p>单件关注设置优先。HA 提醒需另建 Docker 版蓝图自动化。</p><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
+ $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});modal.close();await update()},e.currentTarget);
  $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
 }
 function add(a){
@@ -334,6 +341,7 @@ function bridgePanel(info){
  panel('接入 Home Assistant',
   '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
   '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
+  '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。升级时替换连接器目录，已有明细令牌可继续使用。</p>'+
   '<label>Docker 地址<input id="haAddress" readonly></label>'+
   (info.active?'<p>已有令牌 · '+(info.details?'含包裹摘要和取件码':'仅状态和数量')+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
   (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+

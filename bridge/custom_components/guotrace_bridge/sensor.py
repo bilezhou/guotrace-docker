@@ -5,6 +5,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DOMAIN
+from .changes import EVENT, Tracker
 
 GROUPS = {
     "all": ("全部包裹", "mdi:package-variant-closed"),
@@ -45,11 +46,32 @@ class ParcelCount(CoordinatorEntity, SensorEntity):
         device = f"{entry.unique_id}_{aid}"
         self._attr_unique_id = f"{device}_{group}"
         self.server = entry.data["url"]
+        self.tracker = Tracker() if group == "all" else None
         label = "全部账号" if aid == "all" else self.target["name"]
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device)}, name="裹迹 Docker · " + label,
             manufacturer="GuoTrace", model="Docker Bridge",
         )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self._track()
+
+    @callback
+    def _handle_coordinator_update(self):
+        super()._handle_coordinator_update()
+        changes = self._track()
+        if changes:
+            self.hass.bus.async_fire(EVENT, {"scope_sensor": self.entity_id, "changes": changes})
+
+    def _track(self):
+        if not self.tracker:
+            return None
+        if not self.available or not self.coordinator.data["details"]:
+            self.tracker.reset()
+            return None
+        target = self.target
+        return self.tracker.update(target, target["accounts"] if self.aid == "all" else [target])
 
     @property
     def target(self):

@@ -1,0 +1,107 @@
+"""Browser test against the packaged dashboard with only synthetic HA states."""
+import asyncio
+import io
+import os
+from pathlib import Path
+import sys
+import zipfile
+
+from aiohttp import web
+from playwright.async_api import async_playwright, expect
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bridge_api import bridge_zip
+
+HTML = """<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<style>body{margin:0;background:#edf3f8;font:15px/1.55 sans-serif;--primary-color:#036a86;
+--card-background-color:white;--divider-color:#dae5eb;--primary-text-color:#173345;--secondary-text-color:#526b79}
+guotrace-docker-panel{height:100vh}</style>
+<script type="module" src="/guotrace_bridge/guotrace-card.js"></script>
+<guotrace-docker-panel></guotrace-docker-panel>
+<script type="module">
+const box=document.querySelector('guotrace-docker-panel');
+const list=[{title:'折叠收纳箱',route_cities:['南京','上海','杭州'],group:'ready_for_pickup',
+  pickup_code:'示例 01',pickup_station:'示例驿站',followed:true},
+  {title:'笔记本',route_cities:['广州','南昌'],predicted_cities:['杭州'],group:'in_transit'},
+  {title:'露营水杯',route_cities:['苏州','上海'],group:'out_for_delivery'}];
+const groups=['all','in_transit','ready_for_pickup','out_for_delivery','pending_shipment','exception','other','done'];
+window.draw=(details=true,dark=false)=>{
+ const states={};
+ for(const aid of ['all','demo']){
+  for(const group of groups){
+   const attrs={guotrace_docker:'https://localhost:18445',account_ref:aid,group,has_details:details};
+   if(aid==='demo')attrs.account='演示账号';
+   const parcels=list.map((p,i)=>({...p,account:'演示账号',parcel_id:String(i),entry_id:'demo',
+    watch_id:'gt_example'+i,carrier:'示例速递'})).filter(p=>group==='all'||p.group===group);
+   if(details&&group!=='all')attrs.parcels=parcels;
+   states[aid+group]={attributes:attrs,state:String(parcels.length)};
+  }
+ }
+ box.hass={states,themes:{darkMode:dark}}
+};
+draw();
+</script></html>"""
+
+
+async def test():
+    with zipfile.ZipFile(io.BytesIO(bridge_zip())) as z:
+        assets = {Path(k).name:z.read(k) for k in z.namelist() if "/frontend/" in k}
+    async def asset(request):
+        name = request.match_info["file"]
+        types = {".css":"text/css",".js":"application/javascript",".json":"application/json"}
+        return web.Response(body=assets[name],content_type=types[Path(name).suffix])
+    async def index(request):
+        return web.Response(text=HTML,content_type="text/html")
+    app = web.Application()
+    app.router.add_get("/",index)
+    app.router.add_get("/guotrace_bridge/{file}",asset)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner,"127.0.0.1",0).start()
+    try:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(executable_path=os.environ.get(
+                "TEST_BROWSER_BIN",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" if os.name=="nt" else "/usr/bin/chromium"))
+            page = await browser.new_page(viewport={"width":1280,"height":790})
+            page.set_default_timeout(5500)
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            await page.goto("http://127.0.0.1:"+str(runner.addresses[0][1]))
+            await page.wait_for_selector(".gt-pin")
+            if os.getenv("GT_PANEL_SCREEN"):
+                await page.screenshot(path=os.environ["GT_PANEL_SCREEN"])
+            await page.click("article h4")
+            await expect(page.locator(".gt-selected")).to_have_count(1)
+            await expect(page.locator("dialog")).to_have_count(0)
+            await page.click(".gt-map-info button:has-text('查看物流')")
+            await expect(page.locator("dialog input")).to_have_value("gt_example0")
+            await page.keyboard.press("Escape")
+            await page.select_option("#account","demo")
+            await page.click("[data-k=in_transit]")
+            await expect(page.locator("article")).to_have_count(1)
+            await page.click(".summary")
+            await expect(page.locator("dialog")).to_contain_text("广州 → 南昌")
+            await page.click("dialog button")
+            for width in (375,768,1010,1280):
+                await page.set_viewport_size({"width":width,"height":760})
+                await page.wait_for_timeout(90)
+                assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth"),width
+                await expect(page.locator("canvas")).to_be_visible()
+            await page.click("#map")
+            await expect(page.locator("canvas")).to_have_count(0)
+            await page.click("#map")
+            await page.evaluate("draw(false)")
+            await expect(page.locator("canvas")).to_have_count(0)
+            await expect(page.locator("section")).to_contain_text("仅显示数量")
+            await page.evaluate("draw(true,true)")
+            await page.wait_for_selector(".gt-pin")
+            assert not errors,errors
+            await browser.close()
+    finally:
+        await runner.cleanup()
+    print("Panel mobile + desktop map, account/status selectors, details and summary-only mode OK")
+
+
+if __name__=="__main__":
+    asyncio.run(test())
