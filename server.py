@@ -358,7 +358,7 @@ def build(manager, digest, host, port):
         return result
 
     async def health(request):
-        return web.json_response({'status':'ok','version':'0.2.0'})
+        return web.json_response({'status':'ok','version':'0.2.1'})
 
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
@@ -369,7 +369,7 @@ def build(manager, digest, host, port):
         if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
             raise web.HTTPUnauthorized()
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
-                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.0.zip"'})
+                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.1.zip"'})
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
     app.cleanup_ctx.append(manager.lifecycle)

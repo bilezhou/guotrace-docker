@@ -5,7 +5,7 @@ const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信�
 const modes={cainiao:['qr','web','cookie'],taobao:['qr','web','cookie'],jd:['web','cookie'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
 const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
-const states={ok:'同步正常',partial:'部分同步',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
+const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
 const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';

@@ -26,12 +26,13 @@ const list=[{title:'折叠收纳箱',route_cities:['南京','上海','杭州'],g
   {title:'笔记本',route_cities:['广州','南昌'],predicted_cities:['杭州'],group:'in_transit'},
   {title:'露营水杯',route_cities:['苏州','上海'],group:'out_for_delivery'}];
 const groups=['all','in_transit','ready_for_pickup','out_for_delivery','pending_shipment','exception','other','done'];
-window.draw=(details=true,dark=false)=>{
+window.draw=(details=true,dark=false,issue='ok')=>{
  const states={};
  for(const aid of ['all','demo']){
   for(const group of groups){
    const attrs={guotrace_docker:'https://localhost:18445',account_ref:aid,group,has_details:details};
-   if(aid==='demo')attrs.account='演示账号';
+   if(aid==='demo')Object.assign(attrs,{account:'演示账号',sync_state:issue,last_sync:1800000000,sync_enabled:true});
+   else attrs.attention_count=issue==='ok'?0:1;
    const parcels=list.map((p,i)=>({...p,account:'演示账号',parcel_id:String(i),entry_id:'demo',
     watch_id:'gt_example'+i,carrier:'示例速递'})).filter(p=>group==='all'||p.group===group);
    if(details&&group!=='all')attrs.parcels=parcels;
@@ -96,6 +97,22 @@ async def test():
             await expect(page.locator("section")).to_contain_text("仅显示数量")
             await page.evaluate("draw(true,true)")
             await page.wait_for_selector(".gt-pin")
+            await page.select_option("#account","all")
+            await page.set_viewport_size({"width":375,"height":760})
+            await page.evaluate("draw(false,false,'token_refresh')")
+            await expect(page.locator(".note")).to_contain_text("临时令牌更新未完成 1 个")
+            await expect(page.locator("#account option[value=demo]")).to_contain_text("临时令牌")
+            await page.select_option("#account","demo")
+            await expect(page.locator(".note")).to_contain_text("等下次同步")
+            await expect(page.locator(".note")).to_contain_text("上次成功")
+            for state, reason in [('expired','需重新登录'),('verify','需要验证'),('partial','部分同步'),
+                                  ('network','连接异常'),('limit','平台限流'),('PRIVATE','同步异常')]:
+                await page.evaluate("state=>draw(false,false,state)",state)
+                await expect(page.locator(".note")).to_contain_text(reason)
+                await expect(page.locator(".note")).not_to_contain_text("PRIVATE")
+                assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            await page.evaluate("draw(false)")
+            await expect(page.locator(".note")).to_have_count(0)
             assert not errors,errors
             await browser.close()
     finally:

@@ -10,7 +10,8 @@ from aiohttp.test_utils import TestServer, TestClient
 import server
 from carrier import fingerprint, manual, serialize, read_account
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
-from engine.api import CainiaoSessionExpired
+from engine.api import (CainiaoSessionExpired, CainiaoTokenError,
+                        CainiaoVerificationRequired, CainiaoRateLimitError)
 from engine.providers import create_provider_client
 from vault import Vault
 from workspace import Notice, allowed, browser_login
@@ -62,6 +63,67 @@ class TestGuotrace(IsolatedAsyncioTestCase):
         self.assertEqual(a['state'],'expired')
         self.m.deadlines[aid]=0
         self.assertFalse(self.m.schedule(aid))
+
+    async def test_refresh_failure_recovers_on_next_scheduled_sync(self):
+        aid = await self.bind()
+        self.m.accounts[aid]['rows'] = [{'title':'old'}]
+        with patch('server.read_account', side_effect=CainiaoTokenError("PRIVATE")) as fetch:
+            await self.m.sync(aid)
+            account = self.m.accounts[aid]
+            self.assertEqual(account['state'], 'token_refresh')
+            self.assertEqual(account['last'], 123)
+            self.assertEqual(account['rows'], [{'title':'old'}])
+            self.assertEqual(account['creds'], self.creds)
+            self.assertNotIn('PRIVATE', account['message'])
+            self.assertFalse(self.m.schedule(aid))
+            fetch.assert_awaited_once()
+        restarted = server.Manager(self.tmp.name)
+        self.assertFalse(restarted.schedule(aid))
+        due = account['attempt'] + server.INTERVAL * 60
+        with patch('server.NOW', return_value=due), patch('server.read_account', side_effect=stub) as fetch:
+            self.assertTrue(restarted.schedule(aid))
+            await restarted.jobs[aid]
+            fetch.assert_awaited_once()
+            self.assertEqual(restarted.accounts[aid]['state'], 'ok')
+
+    async def test_platform_stops_stay_paused(self):
+        aid = await self.bind()
+        for err, state in [(CainiaoSessionExpired,'expired'),(CainiaoVerificationRequired,'verify'),
+                           (CainiaoRateLimitError,'limit')]:
+            with patch('server.read_account', side_effect=err()):
+                await self.m.sync(aid)
+            self.assertEqual(self.m.accounts[aid]['state'],state)
+            self.m.deadlines[aid] = 0
+            self.assertFalse(self.m.schedule(aid))
+
+    async def test_cainiao_and_taobao_list_recover_without_relogin(self):
+        for site in ('cainiao', 'taobao'):
+            empty = {'data': {'packages': [], 'totalPage': 1}}
+            with patch('engine.api.CainiaoClient._async_call',
+                       side_effect=[empty, CainiaoTokenError(), empty]) as request:
+                aid = (await self.m.bind(site, '演示', '', self.creds, 'cookie'))['id']
+                await self.m.sync(aid)
+                self.assertEqual(self.m.accounts[aid]['state'], 'token_refresh')
+                self.m.deadlines[aid] = 0
+                self.assertTrue(self.m.schedule(aid))
+                await self.m.jobs[aid]
+                self.assertEqual(self.m.accounts[aid]['state'], 'ok')
+                self.assertEqual(self.m.accounts[aid]['message'], '')
+                self.assertEqual(request.await_count, 3)
+
+    async def test_partial_cainiao_response(self):
+        for site in ('taobao','cainiao'):
+            account = dict(id="demo",site=site,creds=self.creds,name="样例")
+            fake = AsyncMock(account_id='test',credential_updates={})
+            parcel = Parcel('test','样例','TEST12345',title='已读包裹')
+            fake.async_fetch_snapshot.return_value = ParcelSnapshot('test','样例',[parcel],'',partial=True)
+            with patch('carrier.create_provider_client',return_value=fake):
+                for issue, state in [('token_refresh','partial'),('limited','limit')]:
+                    fake.sync_issue = issue
+                    result = await read_account(account)
+                    self.assertEqual(result['state'],state)
+                    self.assertEqual(result['rows'][0]['title'],'已读包裹')
+                    self.assertIn('临时令牌' if state=='partial' else '限流',result['message'])
 
     async def test_isolation(self):
         a = await self.bind()
