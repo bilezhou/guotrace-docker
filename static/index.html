@@ -39,8 +39,23 @@
  <form id="unlock"><div class="kicker">GUOTRACE &nbsp; / &nbsp; NAS</div><h2>打开裹迹</h2>
  <p>输入这台服务器的管理访问码。</p>
  <label>访问码<input id="password" type="password" placeholder="请输入管理访问码" autocomplete="current-password" required></label>
+ <label>无操作后自动锁定
+  <select id="idle" autocomplete="off">
+   <option value="15">15 分钟 · 共用设备</option>
+   <option value="60" selected>1 小时 · 默认</option>
+   <option value="480">8 小时</option>
+   <option value="1440">1 天</option>
+   <option value="10080">7 天</option>
+   <option value="43200">30 天</option>
+   <option value="custom">自定义时间</option>
+  </select>
+ </label>
+ <label id="customIdle" hidden>分钟数（15 至 43200）
+  <input type="number" id="idleMinutes" min="15" max="43200" step="1" inputmode="numeric" disabled required>
+ </label>
+ <small id="idleHint">仅限本次浏览器会话。在共用设备上请使用短时锁定。</small>
  <button class="primary" type="submit">进入包裹中心 <span>→</span></button>
- <small>仅在可信的局域网内使用。访问码与购物平台的密码无关。</small></form>
+ <small>仅在可信的局域网内使用。离开时可点右上角「锁定」。</small></form>
 </main>
 <div id="main" hidden>
 <header class="top"><div class="wrap">

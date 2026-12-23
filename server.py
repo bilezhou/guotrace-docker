@@ -2,9 +2,11 @@
 import asyncio
 from collections import defaultdict
 from contextlib import suppress
+from dataclasses import dataclass
 import hashlib
 import hmac
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -26,9 +28,36 @@ from updates import Updates, VERSION
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
 COOKIE = '__Host-gt_session'
+MAX_SESSION = 30 * 86400
+PASSIVE = {'list', 'frame', 'check', 'session_status'}
 PAUSED = {'expired', 'verify', 'limit'}
 INTERVAL = max(15, min(1440, int(os.getenv('INTERVAL', '30'))))
 NOW = lambda: int(time.time())
+
+
+@dataclass
+class WebSession:
+    """The selected idle time belongs to one browser, never to a shopping account."""
+    idle: int
+    expires: float
+    deadline: float
+
+    @classmethod
+    def start(cls, minutes):
+        if type(minutes) is not int or not 15 <= minutes <= MAX_SESSION // 60:
+            raise Notice('自动锁定时间请填写 15 至 43200 之间的整数分钟。')
+        now = time.monotonic()
+        return cls(minutes * 60, now + minutes * 60, now + MAX_SESSION)
+
+    def touch(self):
+        self.expires = min(time.monotonic() + self.idle, self.deadline)
+
+    def attach(self, response, token, *, renew=False):
+        remaining = max(0, math.ceil(self.expires-time.monotonic()))
+        response.headers['X-GuoTrace-Remaining'] = str(remaining)
+        if renew:
+            response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='Strict',
+                                path='/', max_age=remaining if self.idle > 3600 else None)
 
 
 def visible(account):
@@ -56,6 +85,13 @@ class Manager:
     @property
     def accounts(self):
         return self.store.accounts
+
+    def session(self, token):
+        session = self.sessions.get(token)
+        if session and session.expires > time.monotonic():
+            return session
+        self.sessions.pop(token, None)
+        raise web.HTTPUnauthorized()
 
     def limit(self, key, maximum, seconds):
         recent = [t for t in self.attempts[key] if time.monotonic()-t < seconds]
@@ -190,6 +226,8 @@ class Manager:
         return True
 
     async def request(self, action, data, user):
+        if action in ('activity','session_status'):
+            return {}
         if action == 'check_version':
             return await self.updates.check()
         if action == 'auto_version':
@@ -288,8 +326,8 @@ class Manager:
     async def loop(self):
         while True:
             await asyncio.sleep(12)
-            for token, expiry in list(self.sessions.items()):
-                if time.monotonic() >= expiry:
+            for token, session in list(self.sessions.items()):
+                if time.monotonic() >= session.expires:
                     self.sessions.pop(token, None)
             if self.flow and not self.workspace_lock.locked() and (
                 self.flow.deadline <= time.monotonic() or self.flow.owner not in self.sessions):
@@ -361,19 +399,25 @@ def build(manager, digest, host, port):
             manager.limit(('login',request.remote), 10, 90)
             if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),digest):
                 raise Notice('访问码不正确。')
+            session = WebSession.start(data.get('idle_minutes', 60))
             token = secrets.token_urlsafe(32)
-            manager.sessions[token] = time.monotonic()+3600
+            manager.sessions.pop(request.cookies.get(COOKIE,''), None)
+            manager.sessions[token] = session
             result = web.json_response({'ok':True})
-            result.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='Strict',path='/')
+            session.attach(result, token, renew=True)
             return result
         user = request.cookies.get(COOKIE,'')
-        if manager.sessions.get(user,0) <= time.monotonic():
-            raise web.HTTPUnauthorized()
-        if action not in ('list', 'frame', 'check'):
-            manager.sessions[user] = time.monotonic()+3600
+        session = manager.session(user)
+        active = action not in PASSIVE
+        if active:
+            session.touch()
         result = web.json_response(await manager.request(action, data, user))
         if action=='logout':
             result.set_cookie(COOKIE, '', max_age=0, httponly=True, secure=True, samesite='Strict',path='/')
+        elif manager.sessions.get(user) is session:
+            session.attach(result, user, renew=active)
+        else:
+            raise web.HTTPUnauthorized()
         return result
 
     async def health(request):
@@ -382,11 +426,13 @@ def build(manager, digest, host, port):
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
             raise web.HTTPUnauthorized()
-        return web.json_response(manager.bridge.snapshot(manager.accounts))
+        snapshot = manager.bridge.snapshot(manager.accounts)
+        info = manager.updates.info()
+        snapshot['versions'] = {k:info[k] for k in ('current','latest','checked','failed','auto')}
+        return web.json_response(snapshot)
 
     async def ha_download(request):
-        if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
-            raise web.HTTPUnauthorized()
+        manager.session(request.cookies.get(COOKIE,''))
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
                             headers={'Content-Disposition':f'attachment; filename="GuoTrace-Bridge-{VERSION}.zip"'})
 

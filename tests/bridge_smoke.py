@@ -48,7 +48,7 @@ async def core():
             entry = result["result"]
             assert entry.state == ConfigEntryState.LOADED, entry.state
             entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-            assert len(entities)==16, len(entities)
+            assert len(entities)==17, len(entities)
             key = next(e.entity_id for e in entities if e.unique_id.endswith("_all_ready_for_pickup"))
             status = hass.states.get(key)
             assert status.state == "1", status.state
@@ -56,6 +56,7 @@ async def core():
             assert status.attributes["parcels"][0]["pickup_source"]=="manual"
             assert status.attributes["parcels"][0]["pickup_station"]=="模拟驿站"
             print("HA",__version__,"TLS verification + config + sensors + pickup OK",flush=True)
+            await check_update(hass, entry, key, entities)
             await check_automations(hass, entry, key, entities, temp)
             flow = await api.async_init("guotrace_bridge", context={"source":SOURCE_RECONFIGURE,"entry_id":entry.entry_id})
             result = await api.async_configure(flow["flow_id"],user_input=settings)
@@ -76,6 +77,44 @@ async def core():
             print("Reconfigure, unload and preserving existing sidebar OK",flush=True)
         finally:
             await hass.async_stop(force=True)
+
+
+async def check_update(hass, entry, pickup, entities):
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.loader import async_get_integration
+    update = next(e for e in entities if e.entity_id.startswith("update."))
+    device = dr.async_get(hass).async_get(update.device_id)
+    assert device.configuration_url == entry.data["url"] + "/#bridge"
+    co = entry.runtime_data
+    base = co.data
+    current = str((await async_get_integration(hass, "guotrace_bridge")).version)
+    initial = hass.states.get(update.entity_id)
+    assert initial.state == 'off', initial
+    assert initial.attributes["installed_version"] == current
+    assert initial.attributes["bundled_version"] == current
+    assert not initial.attributes["supported_features"] & 1
+    assert not initial.attributes["daily_check"]
+    for data, expected in [
+        (None, "unknown"),
+        ({"current":"older"}, "unknown"),
+        ({"current":"0.1.0"}, "off"),
+        ({"current":current,"latest":"0.1.0","checked":10}, "off"),
+        ({"current":current,"latest":"https://invalid.test","auto":True,"checked":1}, "unknown"),
+        ({"current":current,"failed":True}, "unknown"),
+        ({"current":current,"latest":"99.10.1","checked":1,"auto":True}, "on"),
+        ({"current":"99.1.0","failed":True}, "on"),
+    ]:
+        co.async_set_updated_data(dict(base,versions=data))
+        await hass.async_block_till_done()
+        updated = hass.states.get(update.entity_id)
+        assert updated.state == expected, updated
+        if expected=="on":
+            assert updated.attributes["latest_version"] in ("99.1.0","99.10.1")
+        assert "DEMO-123" not in str(updated) and entry.data["token"] not in str(updated)
+        assert hass.states.get(pickup).state == "1"
+    co.async_set_updated_data(base)
+    await hass.async_block_till_done()
+    print("HA update entity, local package, remote versions, legacy server and check failures OK",flush=True)
 
 
 async def check_automations(hass, entry, pickup, entities, temp):

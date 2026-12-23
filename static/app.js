@@ -13,8 +13,36 @@ const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t
 let data={accounts:[],busy:[]},page='list',group='all',hiding=false,filter='',view=null,selected=null,version=0;
 let token='',poll,timer,flowGeneration=0;
 const modal=$('#modal'),content=$('#content');
+let expiryTimer,expiresAt=0,lastActivity=0;
+const idleMinutes=()=>Number($('#idle').value==='custom'?$('#idleMinutes').value:$('#idle').value);
+function idleHelp(){
+ const custom=$('#idle').value==='custom';
+ $('#customIdle').hidden=!custom;
+ $('#idleMinutes').disabled=!custom;
+ $('#idleHint').textContent=idleMinutes()>60
+   ?'仅在私人设备上选择。关闭浏览器后仍可能保持解锁，最长 30 天。重启服务后需重新输入访问码。'
+   :'仅限本次浏览器会话。在共用设备上请使用短时锁定。'
+}
+$('#idle').onchange=$('#idleMinutes').oninput=idleHelp;
+function checkExpiry(){
+ clearTimeout(expiryTimer);
+ if(!expiresAt)return;
+ const ms=expiresAt-Date.now();
+ if(ms>0)expiryTimer=setTimeout(checkExpiry,Math.min(ms,86400000));
+ else if(AbortSignal.timeout)api('session_status',{},AbortSignal.timeout(5000)).catch(()=>lock());
+ else lock()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkExpiry()});
+function active(e){
+ if(!e.isTrusted||$('#main').hidden||e.target.closest?.('#lock')||Date.now()-lastActivity<60000)return;
+ lastActivity=Date.now();
+ api('activity').catch(()=>{})
+}
+for(const event of ['click','keydown'])document.addEventListener(event,active,true);
 function toast(msg){(modal.open?modal:document.body).append($('#toast'));clearTimeout(timer);$('#toast').textContent=msg;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5500)}
 function lock(){
+ clearTimeout(expiryTimer);expiresAt=0;
+ $('#idle').value='60';$('#idleMinutes').value='';idleHelp();
  $('#main').hidden=true;$('#gate').hidden=false;$('#password').value='';$('#password').focus();
  view?.dispose();view=null;data={accounts:[],busy:[]};selected=null;filter='';group='all';hiding=false;
  for(const id of ['map','list','totals','accounts','account','alert','meta'])$('#'+id).replaceChildren();
@@ -24,6 +52,10 @@ function lock(){
 async function api(path,payload={},signal){
  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-GuoTrace':'1'},body:JSON.stringify(payload),cache:'no-store',signal});
  if(r.status===401){lock();throw Error('请先输入访问码。')}
+ if(r.ok&&r.headers.has('X-GuoTrace-Remaining')){
+  expiresAt=Date.now()+1000*Math.max(1,Number(r.headers.get('X-GuoTrace-Remaining')));
+  checkExpiry()
+ }
  const value=await r.json();
  if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status});
  return value
@@ -47,7 +79,7 @@ async function stopFlow(){
 modal.addEventListener('close',()=>{document.body.append($('#toast'));stopFlow();content.replaceChildren();modal.className=''});
 $('#close').onclick=()=>modal.close();
 $('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
- await api('unlock',{key:$('#password').value});$('#password').value='';await update();
+ await api('unlock',{key:$('#password').value,idle_minutes:idleMinutes()});$('#password').value='';lastActivity=Date.now();await update();
 },$('#unlock button'))};
 $('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
 async function update(quiet=false){
@@ -55,7 +87,11 @@ async function update(quiet=false){
  if(quiet&&JSON.stringify(next)===JSON.stringify(data))return;
  data=next;
  $('#gate').hidden=true;$('#main').hidden=false;
- render()
+ render();
+ if(location.hash==='#bridge'){
+  history.replaceState(null,'',location.pathname+location.search);
+  nav('accounts');$('#ha').click()
+ }
 }
 function nav(next){
  page=next;selected=null;render();
@@ -402,9 +438,10 @@ $('#ha').onclick=e=>run(async()=>{
 },e.currentTarget);
 function bridgePanel(info){
  panel('接入 Home Assistant',
-  '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
+  '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器 '+esc(data.updates?.current)+'</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
+  '<p>已有连接器只需备份并覆盖原目录，无需重新生成令牌。开启「版本更新 → 每天自动检查一次」后，HA 的「连接器更新」实体也能提示新版本。</p>'+
   '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
-  '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。升级时替换连接器目录，已有明细令牌可继续使用。</p>'+
+  '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。</p>'+
   '<label>Docker 地址<input id="haAddress" readonly></label>'+
   (info.active?'<p>已有令牌 · '+(info.details?'含包裹摘要和取件码':'仅状态和数量')+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
   (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+

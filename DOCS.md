@@ -2,6 +2,8 @@
 
 **实验功能**　适合有 Home Assistant OS 应用商店、希望在同一台设备上查件的用户。安装后可在应用商店查看版本和更新。完整 HAOS 商店安装、实体机登录和 ARM 设备仍待实测。
 
+**只有刷了 HAOS 的盒子也可以尝试。** 不需要另购 NAS 或打开 SSH。先检查「设置 → 应用」是否有应用商店，再到「设置 → 系统 → 修复」右上角菜单的[系统信息](https://www.home-assistant.io/more-info/system-information/)中查看架构。若是 32 位 ARM，请勿安装这个应用。
+
 已有 NAS 或正在用 Compose？继续用[原来的安装方式](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#安装)即可。两处数据彼此独立，不会自动迁移。请避免在两处同时同步同一账号。
 
 ## 1. 添加应用仓库
@@ -32,6 +34,8 @@ https://github.com/bilezhou/homeassistant-guotrace
 1. 启动应用，打开日志，找到 `GuoTrace HTTPS SHA256` 证书指纹。
 2. 在可信内网用浏览器打开 `https://192.168.1.20:18445/`，换成上表里的地址和端口。若「打开网页」用了域名，请手动改用该 IPv4。核对自签名证书指纹一致后再输入访问码。
 3. 在 **账号管理 → 添加账号** 完成授权，选择「保存并同步」。回到包裹列表，与官方订单页核对。
+
+私人设备可在解锁页[自定义自动锁定时长](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#自动锁定)。重启应用后需重新输入访问码。
 
 持有访问码的人可以管理全部账号。应用使用独立 HTTPS 端口，请勿映射到公网。应用配置与备份可能包含访问码和登录资料，请妥善保管。
 

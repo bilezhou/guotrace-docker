@@ -198,7 +198,7 @@ class TestGuotrace(IsolatedAsyncioTestCase):
     async def test_browser_owner_and_pause(self):
         from workspace import Workspace
         a=await self.bind()
-        self.m.sessions['one']=server.time.monotonic()+100
+        self.m.sessions['one']=server.WebSession.start(60)
         self.m.flow=Workspace(Path(self.tmp.name),'one','jd','web','示例','')
         self.assertFalse(self.m.schedule(a,True))
         with self.assertRaises(Notice):

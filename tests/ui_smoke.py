@@ -29,10 +29,34 @@ async def check():
             await page.goto('https://127.0.0.1:19274/')
             await page.wait_for_selector('#password')
             await snap('gate')
+            await expect(page.locator('#idle')).to_have_value('60')
+            await expect(page.locator('#customIdle')).to_be_hidden()
+            await page.set_viewport_size({'width':360,'height':760})
+            await page.select_option('#idle','custom')
+            await page.fill('#idleMinutes','180')
+            await expect(page.locator('#idleHint')).to_contain_text('私人设备')
+            assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
             await page.fill('#password',key)
             await page.click('#unlock button')
             await page.wait_for_selector('.empty')
+            assert next(iter(m.sessions.values())).idle == 180*60
+            current=(await page.context.cookies())[0]
+            assert current["httpOnly"] and current["secure"] and current['expires']>0
+            # Reopen using the private device cookie. Never write it to a test artifact.
+            resumed=await browser.new_context(ignore_https_errors=True,
+                storage_state={'cookies':[current],'origins':[]})
+            another=await resumed.new_page()
+            await another.goto('https://127.0.0.1:19274/')
+            await another.wait_for_selector('.empty', timeout=6500)
+            await resumed.close()
+            await page.set_viewport_size({'width':1280,'height':850})
             await snap('empty')
+            await page.goto('about:blank')
+            await page.goto('https://127.0.0.1:19274/#bridge')
+            await page.wait_for_selector('#haCreate')
+            await expect(page.locator('a[href="/ha-bridge.zip"]')).to_contain_text('下载')
+            await page.click('#close')
+            await page.click('[data-page=list]')
             with patch('updates.latest_version',return_value='1.10.0') as fetch:
                 await page.click('#versionFoot')
                 await expect(page.locator('#daily')).not_to_be_checked()
@@ -183,6 +207,19 @@ async def check():
                     if width==390:await snap('mobile-'+tab)
             await page.click('#lock')
             await page.wait_for_selector('#gate')
+            await expect(page.locator('#idle')).to_have_value('60')
+            assert not m.sessions
+            await page.fill('#password',key)
+            await page.click('#unlock button')
+            await page.wait_for_selector('#main')
+            assert next(iter(m.sessions.values())).idle == 3600
+            assert (await page.context.cookies())[0]['expires'] == -1
+            await page.click('#versionFoot')
+            await page.wait_for_selector('#daily')
+            next(iter(m.sessions.values())).expires=0
+            await page.click('#checkNow')
+            await page.wait_for_selector('#gate')
+            await expect(page.locator('#modal')).not_to_be_visible()
             assert not errors,errors
             await browser.close()
         await runner.cleanup()

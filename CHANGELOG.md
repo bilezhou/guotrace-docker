@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.3.1 · 2026-12-23
+
+- **HA 连接器更新提醒**　新增「连接器更新」实体，比较 HA 已安装版本、Docker 自带版本和可选的 GitHub 检查结果。通过「全部账号」设备可进入本机下载页。[使用说明](automation.md#连接器更新提醒) · [建议 #17](https://github.com/bilezhou/homeassistant-guotrace/issues/17)
+- **自动锁定**　解锁时可选择 15 分钟到 30 天，默认 1 小时。私人设备可在关闭浏览器后保留会话，后台轮询不会延长时限。[设置方法](README.md#自动锁定) · [建议 #18](https://github.com/bilezhou/homeassistant-guotrace/issues/18)
+- **升级提示**　使用更新实体需[同时更新 Docker 和连接器](automation.md#升级)。只用网页的用户升级服务即可。原 HA 集成版保持停更。
+
 ## Docker 版 0.3.0 · 2026-12-23
 
 - **版本提醒**　在网页底部点版本号，可立即检查更新或开启每日检查。默认关闭，网络异常不影响查件。发现新版本后可查看更新内容并选择升级时间。[建议 #16](https://github.com/bilezhou/homeassistant-guotrace/issues/16)

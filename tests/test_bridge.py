@@ -10,7 +10,7 @@ import zipfile
 
 from aiohttp.test_utils import TestServer, TestClient
 from PIL import Image
-from server import Manager, build
+from server import Manager, WebSession, build
 from vault import tls
 from workspace import Workspace, frame_ready, Notice
 from bridge_api import Bridge
@@ -59,7 +59,7 @@ class TestBridge(IsolatedAsyncioTestCase):
             self.assertEqual((await c.get('/ha-bridge.zip')).status,401)
             self.assertEqual((await c.get(path)).status,401)
             headers={'Origin':'https://127.0.0.1:18445','Host':'127.0.0.1:18445','X-GuoTrace':'1'}
-            self.m.sessions["demo"]=asyncio.get_running_loop().time()+120
+            self.m.sessions["demo"]=WebSession.start(60)
             headers["Cookie"]="__Host-gt_session=demo"
             self.assertEqual((await c.get(path,headers=headers)).status,401)
             r=await c.post('/api/ha_create',headers=headers,json={"details":True})

@@ -18,6 +18,7 @@ LOG = logging.getLogger(__name__)
 
 
 PANEL = "guotrace-docker"
+PLATFORMS = ["sensor", "update"]
 
 
 def install_blueprints(target):
@@ -44,7 +45,7 @@ async def add_panel(hass):
     await async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name="guotrace-docker-panel",
         sidebar_title="裹迹 Docker", sidebar_icon="mdi:map-marker-path",
-        module_url="/guotrace_bridge/guotrace-card.js?v=0.3.0",
+        module_url="/guotrace_bridge/guotrace-card.js?v=0.3.1",
         embed_iframe=False,
     )
     hass.data[DOMAIN]["panel"] = hass.data[frontend.DATA_PANELS][PANEL]
@@ -56,7 +57,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig("/guotrace_bridge", str(Path(__file__).parent / "frontend"), False)
     ])
-    frontend.add_extra_js_url(hass, "/guotrace_bridge/guotrace-card.js?v=0.3.0")
+    frontend.add_extra_js_url(hass, "/guotrace_bridge/guotrace-card.js?v=0.3.1")
     try:
         await hass.async_add_executor_job(
             install_blueprints, hass.config.path("blueprints", "automation", DOMAIN)
@@ -114,7 +115,7 @@ async def async_setup_entry(hass, entry):
         update_interval=timedelta(minutes=1), always_update=False,
     )
     await coordinator.async_config_entry_first_refresh()
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entries = hass.data[DOMAIN]["entries"]
     entries.add(entry.entry_id)
     if len(entries) == 1:
@@ -123,7 +124,7 @@ async def async_setup_entry(hass, entry):
 
 
 async def async_unload_entry(hass, entry):
-    if not await hass.config_entries.async_unload_platforms(entry, ["sensor"]):
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     data = hass.data[DOMAIN]
     data["entries"].discard(entry.entry_id)
