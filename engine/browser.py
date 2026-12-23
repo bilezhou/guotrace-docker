@@ -152,8 +152,12 @@ def profile_dir(parent, key, *, remove=False):
     """A dedicated, non-root browser directory. Never open a supplied path."""
     if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
         raise ValueError("profile")
-    if parent not in ("/data",):
+    if parent not in ("/data", "/data/guotrace"):
         raise ValueError("profile")
+    if parent == "/data/guotrace":
+        root = os.lstat(parent)
+        if not stat.S_ISDIR(root.st_mode) or root.st_uid != os.geteuid() or stat.S_IMODE(root.st_mode) != 0o700:
+            raise PermissionError("profile parent")
     base = parent + "/guotrace-jd-" + key
     if not remove:
         try:

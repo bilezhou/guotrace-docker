@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import tempfile
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
@@ -10,7 +11,7 @@ from aiohttp.test_utils import TestServer, TestClient
 import server
 from carrier import fingerprint, manual, serialize, read_account
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
-from engine.api import (CainiaoSessionExpired, CainiaoTokenError,
+from engine.api import (CainiaoSessionExpired, CainiaoTokenError, CainiaoResponseError,
                         CainiaoVerificationRequired, CainiaoRateLimitError)
 from engine.providers import create_provider_client
 from vault import Vault
@@ -205,6 +206,66 @@ class TestGuotrace(IsolatedAsyncioTestCase):
             await self.m.auth('close',{'token':self.m.flow.token},'other')
         await self.m.end()
         self.assertIsNone(self.m.flow)
+
+    def test_jd_profile_root_matches_login_workspace(self):
+        from engine import providers, browser
+        from workspace import Workspace
+        key='1'*64
+        for base in ('/data', '/data/guotrace'):
+            with patch.dict(os.environ, {'GT_DATA':base}), patch.object(os,'geteuid',return_value=12001,create=True):
+                flow=Workspace(Path(base),'owner','jd','web','示例','')
+                parent=providers._profile_parent(12001,12001)
+                self.assertEqual(Path(parent)/('guotrace-jd-'+flow.profile),flow.directory)
+        with patch.dict(os.environ, {'GT_DATA':'/tmp'}), patch.object(os,'geteuid',return_value=12001,create=True):
+            with self.assertRaises(ValueError):
+                providers._profile_parent(12001,12001)
+        for invalid in ('/tmp','/data/guotrace/..','/data/other'):
+            with self.assertRaises(ValueError):
+                browser.profile_dir(invalid,key)
+
+    async def test_jd_save_and_sync_use_same_profile(self):
+        from workspace import Workspace
+        self.m.sessions['owner']=server.WebSession.start(60)
+        flow=self.m.flow=Workspace(self.m.store.path,'owner','jd','web','示例','')
+        flow.directory.mkdir()
+        flow.context=AsyncMock()
+        flow.credentials=AsyncMock(return_value=manual('jd','pin=test; thor=demo'))
+        with patch('engine.providers._render_jd', return_value={'state':'empty','rows':[]}) as render:
+            saved=await self.m.auth('save',{'token':flow.token},'owner')
+            aid=saved['id']
+            self.assertTrue(flow.directory.exists())
+            self.assertEqual(self.m.accounts[aid]['state'],'ok')
+            self.assertIn('暂无订单',saved['message'])
+            await self.m.sync(aid)
+            self.assertEqual([call.kwargs['profile'] for call in render.call_args_list],
+                             [flow.profile,flow.profile])
+            self.assertEqual(self.m.accounts[aid]['profile'],flow.profile)
+
+    async def test_failed_jd_save_closes_only_finished_workspace(self):
+        from workspace import Workspace
+        app=server.build(self.m,hashlib.sha256(b'test').hexdigest(),'127.0.0.1','18445')
+        async with TestClient(TestServer(app)) as c:
+            headers={'Origin':ORIGIN,'Host':'127.0.0.1:18445','X-GuoTrace':'1'}
+            self.m.sessions['owner']=server.WebSession.start(60)
+            headers['Cookie']=server.COOKIE+'=owner'
+            flow=self.m.flow=Workspace(self.m.store.path,'owner','jd','web','示例','')
+            flow.directory.mkdir()
+            flow.context=AsyncMock()
+            flow.credentials=AsyncMock(side_effect=[Notice('还未确认'),{'cookie':'pin=example; thor=demo'}])
+            async def post():
+                resp=await c.post('/api/save',json={'token':flow.token},headers=headers)
+                self.assertEqual(resp.status,422)
+                return await resp.json()
+            self.assertFalse((await post()).get('workspace_ended'))
+            self.assertIs(self.m.flow,flow)
+            with patch('server.read_account',side_effect=CainiaoResponseError('test-only')):
+                result=await post()
+            self.assertIsNone(self.m.flow)
+            self.assertFalse(flow.directory.exists())
+            self.assertFalse(self.m.accounts)
+            self.assertTrue(result.get('workspace_ended'))
+            self.assertIn('京东',result['error'])
+            self.assertNotIn('test-only',result['error'])
 
     async def test_http(self):
         app=server.build(self.m,hashlib.sha256(b'test').hexdigest(),'127.0.0.1','18445')

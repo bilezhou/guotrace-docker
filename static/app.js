@@ -59,7 +59,7 @@ async function api(path,payload={},signal){
   checkExpiry()
  }
  const value=await r.json();
- if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status});
+ if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status,ended:value.workspace_ended===true});
  return value
 }
 async function run(action,button){
@@ -374,7 +374,8 @@ function edit(a){
  $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});modal.close();await update()},e.currentTarget);
  $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
 }
-function add(a){
+function add(a,draft){
+ modal.classList.remove('browser');
  panel(a?'重新登录':'添加账号','<label>快递平台<select id="site" '+(a?'disabled':'')+'>'+Object.entries(sites).map(([k,v])=>opt(k,v,a?.site)).join('')+'</select></label>'+
  '<label>账号名称<input id="name" maxlength="36"></label><div id="modes" class="btns"></div><div id="method"></div><p class="fine">仅添加本人或获授权的账号。登录资料保存在当前 NAS 上，请勿向他人提供访问码。</p>');
  const site=$('#site'),name=$('#name');
@@ -408,16 +409,18 @@ function add(a){
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
      if(!modal.open||gen!==flowGeneration){await api('close',{token:out.token});return}
      token=out.token;
-     workspace(k,key,out,tips[key])
+     workspace(k,key,out,tips[key],a,args)
     }finally{clearInterval(progress);el.textContent='再次尝试'}
    },e.currentTarget)
   }
   for(const btn of $('#modes').children)btn.onclick=()=>use(btn.dataset.mode);
   use(modes[key].includes(a?.method)?a.method:modes[key][0])
  }
- site.onchange=select;select()
+ if(draft)site.value=draft.site;
+ site.onchange=select;select();
+ if(draft){name.value=draft.name;$('#modes [data-mode="'+draft.method+'"]')?.click()}
 }
-function workspace(mode,key,out,tip){
+function workspace(mode,key,out,tip,account,draft){
  const id=token,web=mode==='web';
  modal.classList.toggle('browser',web&&key!=='pdd');
  panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
@@ -429,6 +432,15 @@ function workspace(mode,key,out,tip){
  const state=$('#status'),save=$('#commit');
  const frame=$('#frame'),zoom=$('#zoomQr'),big=$('#bigQr'),retry=$('#retry'),loading=$('#loading');
  let last=0,waiting=false,frameBusy=false,failures=0,box=null,enlarge=window.innerWidth<700;
+ function ended(message){
+  if(id!==token||!modal.open)return;
+  token='';clearTimeout(poll);
+  modal.classList.remove('browser');
+  panel(sites[key]+'登录','<p role="alert" id="status">'+esc(message)+'</p>'+
+   '<p class="fine">本次授权未保存。'+(account?'原账号和包裹记录已保留。':'')+'</p>'+
+   '<button class="primary wide" id="backToLogin">返回登录设置</button>');
+  $('#backToLogin').onclick=()=>add(account,draft)
+ }
  function showFrame(){
   const crop=box&&enlarge;
   zoom.hidden=!box;zoom.textContent=crop?'查看完整官网':'放大扫码';
@@ -481,6 +493,7 @@ function workspace(mode,key,out,tip){
    if(id===token&&!waiting)poll=setTimeout(tick,web?1250:3000)
   }catch(e){
    if(token!==id||waiting)return;
+   if(e.ended)return ended(e.message);
    if(web&&(!e.status||e.status>=500)){pending(true);return}
    if(web){retry.hidden=false;frame.hidden=big.hidden=zoom.hidden=loading.hidden=true;save.disabled=true}
    state.textContent=e.message
@@ -502,7 +515,10 @@ function workspace(mode,key,out,tip){
    const result=await api('save',{token:id,code:$('#sms')?.value});
    if(id===token){token='';modal.close();toast('账号已保存，读取到 '+result.count+' 条记录。'+(result.message||''))}
    await update()
-  }catch(e){state.textContent=e.message+' 可关闭后重试。';throw e}
+  }catch(e){
+   if(e.ended)return ended(e.message);
+   state.textContent=e.message;throw e
+  }
   finally{clearInterval(progress);waiting=false;if(web&&id===token&&modal.open)poll=setTimeout(tick,1500)}
  },save)
 }

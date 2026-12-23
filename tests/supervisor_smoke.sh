@@ -51,6 +51,27 @@ for process in Path("/proc").glob("[0-9]*"):
 assert servers == [["12001"]*4], servers
 print("Non-root HTTPS service verified")
 PY
+  docker exec -i -u 12001:12001 -e GT_DATA=/data/guotrace "$container" python - <<'PY'
+import os, asyncio, subprocess
+from pathlib import Path
+from workspace import Workspace
+from engine.providers import _profile_parent
+flow = Workspace(Path(os.environ['GT_DATA']), 'test', 'jd', 'web', 'example', '')
+flow.directory.mkdir(mode=0o700)
+try:
+    (flow.directory/'test-only').write_text('authorized')
+    parent = _profile_parent(os.geteuid(), os.getegid())
+    worker = Path('engine/browser.py').read_text() + """
+from pathlib import Path
+profile = Path(profile_dir(sys.argv[1], sys.argv[2]))
+assert (profile/'test-only').read_text() == 'authorized'
+"""
+    subprocess.run(['/usr/bin/python3', '-I', '-c', worker, parent, flow.profile], check=True)
+    assert not (Path('/data')/flow.directory.name).exists()
+    print('JD authorization and isolated reader share the Supervisor profile')
+finally:
+    asyncio.run(flow.close())
+PY
   fingerprint=$(docker exec "$container" sha256sum /data/guotrace/local.crt)
   if [[ "$round" = 1 ]]; then
     original="$fingerprint"

@@ -7,7 +7,7 @@ services:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.11-slim-trixie}
         APT_MIRROR: ${APT_MIRROR:-https://deb.debian.org}
         PYPI: ${PYPI:-https://pypi.org/simple}
-    image: guotrace-standalone:0.3.2
+    image: guotrace-standalone:0.3.3
     init: true
     restart: unless-stopped
     ports:

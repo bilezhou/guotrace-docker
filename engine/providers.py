@@ -1771,9 +1771,12 @@ class TaobaoClient(BaseProvider):
 
 
 def _profile_parent(uid: int, gid: int) -> str:
-    """Use a durable, non-public path on Core hosts running as root."""
+    """The reader and the login workspace must open the same container volume."""
     if os.geteuid() != 0:
-        return "/data"
+        parent = os.getenv("GT_DATA", "/data")
+        if parent not in ("/data", "/data/guotrace"):
+            raise ValueError("profile directory")
+        return parent
     import stat
     parent = Path("/var/lib/guotrace-browser")
     try:

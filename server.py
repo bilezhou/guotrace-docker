@@ -16,7 +16,7 @@ import time
 from aiohttp import web
 from playwright.async_api import Error as BrowserError
 from engine.const import PROVIDERS
-from engine.api import CainiaoError
+from engine.api import CainiaoError, CainiaoResponseError
 from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
 from vault import Vault, tls
@@ -162,10 +162,14 @@ class Manager:
                 self.limit(('bind', flow.token), 5, 300)
                 creds = await flow.credentials(data)
                 profile = flow.profile if flow.context else ''
-                if profile:
-                    await flow.close_browser()
                 try:
+                    if profile:
+                        await flow.close_browser()
                     return await self.bind(flow.site, flow.name, flow.replace_id, creds, flow.action, profile)
+                except CainiaoResponseError:
+                    if flow.site == 'jd' and profile:
+                        raise Notice('已收到京东授权，但未能核实国内订单列表。请稍后查看京东官网「我的订单」，无需连续扫码。') from None
+                    raise
                 finally:
                     await self.end()
             raise Notice('不支持此操作。')
@@ -365,19 +369,25 @@ def build(manager, digest, host, port):
 
     @web.middleware
     async def protect(request, handler):
+        def problem(message, status):
+            body = {'error':message}
+            if request.get('workspace_ended'):
+                body['workspace_ended'] = True
+            return web.json_response(body,status=status)
+
         try:
             result = await handler(request)
         except web.HTTPException as e:
-            result = web.json_response({'error':'请求被拒绝。'},status=e.status)
+            result = problem('请求被拒绝。',e.status)
         except (ValueError, TypeError, KeyError):
-            result = web.json_response({'error':'资料不完整，请核对登录方式和输入。'},status=400)
+            result = problem('资料不完整，请核对登录方式和输入。',400)
         except BrowserError:
-            result = web.json_response({'error':'无法打开官方网页，请检查网络或改用其他登录方式。'},status=422)
+            result = problem('无法打开官方网页，请检查网络或改用其他登录方式。',422)
         except (Notice, CainiaoError, TimeoutError, OSError) as exc:
-            result = web.json_response({'error':failure(exc)[1]},status=422)
+            result = problem(failure(exc)[1],422)
         except Exception as exc:
             logging.error('API failed: %s',type(exc).__name__)
-            result = web.json_response({'error':'操作未完成，原有数据已保留。'},status=500)
+            result = problem('操作未完成，原有数据已保留。',500)
         result.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
             'Referrer-Policy':'no-referrer','X-Frame-Options':'DENY',
             'Content-Security-Policy':"default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"})
@@ -438,7 +448,13 @@ def build(manager, digest, host, port):
         active = action not in PASSIVE
         if active:
             session.touch()
-        result = web.json_response(await manager.request(action, data, user))
+        try:
+            result = web.json_response(await manager.request(action, data, user))
+        except Exception:
+            if action in ('save','frame','check'):
+                flow = manager.flow
+                request['workspace_ended'] = not (flow and flow.owner == user and flow.token == data.get('token'))
+            raise
         if action=='logout':
             result.set_cookie(COOKIE, '', max_age=0, httponly=True, secure=True, samesite='Strict',path='/')
         elif manager.sessions.get(user) is session:

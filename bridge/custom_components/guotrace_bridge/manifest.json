@@ -1,7 +1,7 @@
 {
   "domain": "guotrace_bridge",
   "name": "裹迹 Docker · GuoTrace Bridge",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom"],
