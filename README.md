@@ -1,8 +1,8 @@
-# 裹迹 · Docker 独立版 0.2.2
+# 裹迹 · Docker 独立版 0.3.0
 
 把多个账号的快递集中到一个局域网页面。手机和电脑都能查件，单个容器即可运行。有 Home Assistant（HA）的用户还可以接入侧边栏地图和到站提醒。
 
-[**下载 ZIP**](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip)　·　[首次安装](#安装)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[升级](automation.md#升级)　·　[更新日志](CHANGELOG.md)
+[**下载 ZIP**](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip)　·　[首次安装](#安装)　·　[HAOS 应用（实验）](DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[检查更新](#检查更新)　·　[更新日志](CHANGELOG.md)
 
 ![独立网页版示例，三个虚构账号分别有一件待取、派送中和运输中的快递](guide/parcels.png)
 
@@ -16,6 +16,8 @@
 ## 安装
 
 > 已经部署过？直接看 [升级步骤](automation.md#升级)。从旧 HA 集成切换请看 [迁移清单](#从原集成迁移)。
+
+下面是 NAS 和常开主机的 Compose 安装步骤。在 HAOS 上直接运行时，请改用 [HAOS 应用教程](DOCS.md)。两种方式任选一种即可。
 
 ### 1. 启动容器
 
@@ -39,6 +41,12 @@ docker compose logs --tail 20 guotrace
 3. 在「账号管理」检查同步状态和最近成功时间，再到「我的包裹」与同一账号的官方订单页核对。只用网页的用户，到这里就完成了。
 
 **仅限可信局域网。** 一个管理访问码可查看和管理全部账号。不要把端口直接开放到公网。离开时点「锁定」，一小时无操作后需重新解锁。
+
+## 检查更新
+
+从 0.3.0 起，点击网页底部的版本号或 **账号管理 → 版本更新 → 立即检查**。有新版时网页会显示版本号，可直接打开更新日志和升级教程。0.2.x 用户先[手动升级一次](automation.md#升级)。
+
+**每天自动检查一次** 默认关闭，可随时取消。检查只读取 GitHub 上的 Docker 版本文件，不携带登录资料或运单。连续点击会复用一分钟内的结果。无法访问 GitHub 时保留上次成功记录，查件照常运行。检查不会自动安装、重启或替换 HA 连接器。
 
 ## 登录方式
 
@@ -156,7 +164,7 @@ card_height: 360
 - [更新容器与连接器](automation.md#升级)。修改 `.env` 中的 `INTERVAL`（15 至 1440 分钟）或 `PORT` 后执行 `docker compose up -d`。健康检查为 `GET /health`。
 - 丢失管理访问码时，在另一个空目录运行初始化脚本，只替换原 `.env` 的 `ADMIN_SHA256`，再重建容器。
 - 应用记录与加密密钥在同一卷，浏览器资料由目录权限保护。NAS 管理员及完整备份持有者可以访问这些信息。商品图片可能从平台加载。
-- 容器以非 root 用户运行，根文件系统只读，丢弃 Linux 能力。容器内 Chromium 未启用自身沙箱，登录窗口限制为对应平台域名，只操作物流相关页面。
+- Compose 容器以非 root 用户运行，根文件系统只读，丢弃 Linux 能力。HAOS 应用以 root 初始化专用数据目录，再降权运行网页服务。容器内 Chromium 未启用自身沙箱，登录窗口限制为对应平台域名，只操作物流相关页面。
 - 安装 `requirements.txt` 后运行 `python -m unittest discover -s tests -v`。前端测试 `tests/ui_smoke.py` 和 `tests/panel_smoke.py` 还需要本机 Chromium 或 Edge，可用 `TEST_BROWSER_BIN` 指定路径。测试只用虚构数据。
 
 </details>

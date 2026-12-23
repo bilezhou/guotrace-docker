@@ -1,0 +1,44 @@
+# 在 HAOS 安装裹迹 Docker
+
+**实验功能**　适合有 Home Assistant OS 应用商店、希望在同一台设备上查件的用户。安装后可在应用商店查看版本和更新。完整 HAOS 商店安装、实体机登录和 ARM 设备仍待实测。
+
+已有 NAS 或正在用 Compose？继续用[原来的安装方式](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#安装)即可。两处数据彼此独立，不会自动迁移。请避免在两处同时同步同一账号。
+
+## 1. 添加应用仓库
+
+支持 amd64 和 aarch64。需要下载基础镜像、Chromium 和 Python 依赖并在本机构建，建议先检查可用磁盘和内存。仅运行 HA Container 或 Core 的用户请用 Compose。
+
+[**在 Home Assistant 中添加仓库**](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fhomeassistant-guotrace)
+
+也可以在 **设置 → 应用 → 应用商店 → 右上角菜单 → 仓库** 中添加下面的地址。旧版界面可能显示「加载项」或「Add-ons」。
+
+```text
+https://github.com/bilezhou/homeassistant-guotrace
+```
+
+刷新商店，搜索 **裹迹 Docker**，点击安装。若看不到实验应用，检查个人资料的高级模式和商店筛选条件。请使用上面的完整仓库地址，勿附加分支名或子目录。
+
+## 2. 配置后启动
+
+打开裹迹应用的「配置」，填写以下选项并保存。
+
+| 设置 | 如何填写 |
+| --- | --- |
+| `lan_ip` | HA 主机的固定局域网 IPv4，例如 `192.168.1.20`，不带协议和端口。支持 10、172.16 至 172.31、192.168 私网地址段。 |
+| `admin_password` | 自行生成 16 至 128 位的随机管理访问码，首尾不留空格。请单独保存，不要复用 HA 或电商账号密码。 |
+| `web_port` | 默认 `18445`，须与「网络」中容器端口 8443 对应的主机端口一致。如冲突，两处一起改。 |
+| `interval_minutes` | 自动同步间隔，默认 30 分钟，可选 15 至 1440。 |
+
+1. 启动应用，打开日志，找到 `GuoTrace HTTPS SHA256` 证书指纹。
+2. 在可信内网用浏览器打开 `https://192.168.1.20:18445/`，换成上表里的地址和端口。若「打开网页」用了域名，请手动改用该 IPv4。核对自签名证书指纹一致后再输入访问码。
+3. 在 **账号管理 → 添加账号** 完成授权，选择「保存并同步」。回到包裹列表，与官方订单页核对。
+
+持有访问码的人可以管理全部账号。应用使用独立 HTTPS 端口，请勿映射到公网。应用配置与备份可能包含访问码和登录资料，请妥善保管。
+
+## 3. 可选接入 HA
+
+只查网页可跳过。在裹迹网页的 **账号管理 → 接入 HA** 下载只读连接器，生成令牌。需要地图、取件码或逐件提醒时，先勾选明细。按[连接器图解](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#接入说明)填写上面的 HTTPS 地址和只读令牌。无需向应用提供 HA 长期访问令牌。
+
+## 升级
+
+先在 HA 的「设置 → 系统 → 备份」创建包含裹迹应用数据的备份，再在应用商店刷新仓库、查看更新并确认安装。更新后检查应用日志、网页底部版本号和最近同步时间。不要卸载再重装。若已接入 HA，请按[连接器升级步骤](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/automation.md#升级)单独更新连接器。

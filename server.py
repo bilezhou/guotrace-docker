@@ -21,6 +21,7 @@ from workspace import Workspace, Notice
 from vault import Vault, tls
 from bridge_api import Bridge, bridge_zip
 from pickup import display_rows, update_ticket
+from updates import Updates, VERSION
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
@@ -41,6 +42,7 @@ class Manager:
     def __init__(self, path):
         self.store = Vault(path)
         self.bridge = Bridge(self.store.path)
+        self.updates = Updates(self.store.path)
         self.flow = None
         self.sessions = {}
         self.attempts = defaultdict(list)
@@ -188,6 +190,12 @@ class Manager:
         return True
 
     async def request(self, action, data, user):
+        if action == 'check_version':
+            return await self.updates.check()
+        if action == 'auto_version':
+            if not isinstance(data.get('enabled'), bool):
+                raise Notice('请确认是否开启每日检查。')
+            return await self.updates.check(enabled=data['enabled'])
         if action == 'ha_status':
             return self.bridge.info()
         if action == 'ha_create':
@@ -197,7 +205,7 @@ class Manager:
             return self.bridge.revoke()
         if action == 'list':
             return {'accounts':[visible(a) for a in self.accounts.values()], 'busy':list(self.jobs),
-                    'interval':INTERVAL}
+                    'interval':INTERVAL, 'updates':self.updates.info()}
         if action == 'logout':
             self.sessions.pop(user, None)
             async with self.workspace_lock:
@@ -298,7 +306,11 @@ class Manager:
             if key not in live:
                 await self.clean_profile(key)
         task = asyncio.create_task(self.loop())
+        check = asyncio.create_task(self.updates.loop())
         yield
+        check.cancel()
+        with suppress(asyncio.CancelledError):
+            await check
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -365,7 +377,7 @@ def build(manager, digest, host, port):
         return result
 
     async def health(request):
-        return web.json_response({'status':'ok','version':'0.2.2'})
+        return web.json_response({'status':'ok','version':VERSION})
 
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
@@ -376,7 +388,7 @@ def build(manager, digest, host, port):
         if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
             raise web.HTTPUnauthorized()
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
-                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.2.zip"'})
+                            headers={'Content-Disposition':f'attachment; filename="GuoTrace-Bridge-{VERSION}.zip"'})
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
     app.cleanup_ctx.append(manager.lifecycle)

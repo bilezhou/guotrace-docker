@@ -44,7 +44,7 @@ async def add_panel(hass):
     await async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name="guotrace-docker-panel",
         sidebar_title="裹迹 Docker", sidebar_icon="mdi:map-marker-path",
-        module_url="/guotrace_bridge/guotrace-card.js?v=0.2.2",
+        module_url="/guotrace_bridge/guotrace-card.js?v=0.3.0",
         embed_iframe=False,
     )
     hass.data[DOMAIN]["panel"] = hass.data[frontend.DATA_PANELS][PANEL]
@@ -56,7 +56,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig("/guotrace_bridge", str(Path(__file__).parent / "frontend"), False)
     ])
-    frontend.add_extra_js_url(hass, "/guotrace_bridge/guotrace-card.js?v=0.2.2")
+    frontend.add_extra_js_url(hass, "/guotrace_bridge/guotrace-card.js?v=0.3.0")
     try:
         await hass.async_add_executor_job(
             install_blueprints, hass.config.path("blueprints", "automation", DOMAIN)

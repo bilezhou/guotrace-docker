@@ -1,6 +1,7 @@
 """Exercise the local HTTPS UI with synthetic data only. No provider is contacted."""
 import asyncio, hashlib, ssl, sys, tempfile, os, secrets
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
@@ -32,6 +33,31 @@ async def check():
             await page.click('#unlock button')
             await page.wait_for_selector('.empty')
             await snap('empty')
+            with patch('updates.latest_version',return_value='1.10.0') as fetch:
+                await page.click('#versionFoot')
+                await expect(page.locator('#daily')).not_to_be_checked()
+                await page.click('#checkNow')
+                await expect(page.locator('.release h3')).to_contain_text('发现新版本 1.10.0')
+                await page.check('#daily')
+                await expect(page.locator('#daily')).to_be_enabled()
+                assert m.updates.auto
+                await page.click('#close')
+                await page.reload()
+                await expect(page.locator('#versions')).to_contain_text('1.10.0')
+                await page.set_viewport_size({'width':360,'height':750})
+                await page.click('#versions')
+                await expect(page.locator('#daily')).to_be_checked()
+                assert await page.evaluate("document.querySelector('#content').scrollWidth<=document.querySelector('#content').clientWidth+1")
+                await page.uncheck('#daily')
+                await expect(page.locator('#daily')).to_be_enabled()
+                assert not m.updates.auto
+                fetch.assert_awaited_once()
+                await page.click('#close')
+                await page.set_viewport_size({'width':1280,'height':850})
+                m.updates.latest = ''
+                m.updates.attempt = m.updates.checked = 0
+                await page.reload()
+                await page.wait_for_selector('.empty')
             await page.click('#add')
             for platform in ['jd','pdd','cainiao','fengchao','xiaomi','taobao']:
                 await page.select_option('#site',platform)

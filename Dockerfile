@@ -20,3 +20,8 @@ USER 12001:12001
 EXPOSE 8443
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s CMD ["python","-c","import urllib.request,ssl;urllib.request.urlopen('https://127.0.0.1:8443/health',context=ssl._create_unverified_context(),timeout=3)"]
 CMD ["python","server.py"]
+
+# Supervisor builds the final stage. Compose selects the non-root runtime above.
+FROM runtime AS supervisor
+USER root
+CMD ["python","-I","/app/supervisor_start.py"]

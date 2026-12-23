@@ -104,6 +104,7 @@ function rows(){
 }
 function render(){
  const accounts=page==='accounts',map=page==='map';
+ versionLabel(accounts);
  const all=data.accounts;
  if(!all.some(a=>a.id===filter))filter='';
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
@@ -206,6 +207,43 @@ function detail(p){
  $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
  if($('#track'))$('#track').onclick=e=>run(async()=>{const el=$('#timeline');const out=await api('timeline',params);if(el.isConnected)trace(out.events);await update()},e.currentTarget)
 }
+function versionLabel(accounts=page==='accounts'){
+ const info=data.updates;
+ $('#versions').hidden=!info||(!accounts&&!info.available);
+ $('#versions').textContent=info?.available?'有新版 '+info.latest:'版本更新';
+ $('#versionFoot').textContent=info?'Docker '+info.current+' · '+(info.available?'有新版本':'检查更新'):'Docker';
+}
+function versions(){
+ const info=data.updates;
+ if(!info)return;
+ const repo='https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/';
+ const state=info.failed?'上次检查失败，请检查主机能否访问 GitHub。':
+   info.available?'发现新版本 '+info.latest:info.checked?(info.current===info.latest?'已是最新版本':'当前版本高于远端版本'):'尚未检查';
+ panel('Docker 版本更新','<div class="release"><small>当前版本 '+esc(info.current)+'</small>'+
+  '<h3 role="status">'+esc(state)+'</h3>'+
+  (info.checked?'<small>上次成功检查 '+esc(date(info.checked))+' · 远端 '+esc(info.latest)+'</small>':'')+
+  '<p>检查时，服务器会访问 GitHub 上的 Docker 版本文件，不发送账号、登录资料或包裹信息。不会自动安装或重启。</p>'+
+  '<label class="check"><input type="checkbox" id="daily" '+(info.auto?'checked':'')+'> 每天自动检查一次</label>'+
+  '<button class="primary" id="checkNow">立即检查</button>'+
+  '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'先备份数据卷和 .env，在原 Compose 项目中重新构建。连接器单独更新。')+'</p>'+
+  '<div class="btns"><a target="_blank" rel="noopener noreferrer" href="'+repo+'CHANGELOG.md">查看更新日志 ↗</a>'+
+  '<a target="_blank" rel="noopener noreferrer" href="'+repo+(info.supervisor?'DOCS.md':'automation.md#升级')+'">升级教程 ↗</a></div></div>');
+ const button=$('#checkNow'),daily=$('#daily');
+ function submit(path,payload){
+  return run(async()=>{
+   daily.disabled=true;button.textContent='正在检查…';
+   try{
+    const value=await api(path,payload);
+    if(!$('#main').hidden){data.updates=value;versionLabel()}
+   }finally{
+    if(button.isConnected&&modal.open)versions()
+   }
+  },button)
+ }
+ button.onclick=()=>submit('check_version',{});
+ daily.onchange=()=>submit('auto_version',{enabled:daily.checked})
+}
+$('#versionFoot').onclick=$('#versions').onclick=versions;
 function renderAccounts(){
  if(!data.accounts.length)return empty($('#accounts'),true);
  for(const a of data.accounts){
