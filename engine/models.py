@@ -15,6 +15,29 @@ import re
 from typing import Any, Iterable
 
 
+@dataclass
+class DetailRotation:
+    """Resume the bounded detail pass when the next sync recreates the client."""
+
+    cursor: int = 0
+    checked: set[str] = field(default_factory=set)
+
+    def select(self, candidates, limit, parcels=None):
+        self.checked.clear()
+        size = len(candidates)
+        if not size:
+            self.cursor = 0
+            return
+        start = self.cursor % size
+        for offset in range(min(size, max(0, limit))):
+            index = (start + offset) % size
+            candidate = candidates[index]
+            parcel = candidate if parcels is None else parcels[candidate]
+            self.checked.add(parcel.tracking_number.upper())
+            self.cursor = (index + 1) % size
+            yield candidate
+
+
 class ParcelStatus(StrEnum):
     """Mutually exclusive normalized parcel lifecycle states."""
 

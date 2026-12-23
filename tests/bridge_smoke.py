@@ -53,6 +53,8 @@ async def core():
             status = hass.states.get(key)
             assert status.state == "1", status.state
             assert status.attributes["parcels"][0]["pickup_code"]=="DEMO-123"
+            assert status.attributes["parcels"][0]["pickup_source"]=="manual"
+            assert status.attributes["parcels"][0]["pickup_station"]=="模拟驿站"
             print("HA",__version__,"TLS verification + config + sensors + pickup OK",flush=True)
             await check_automations(hass, entry, key, entities, temp)
             flow = await api.async_init("guotrace_bridge", context={"source":SOURCE_RECONFIGURE,"entry_id":entry.entry_id})
@@ -132,10 +134,11 @@ async def check_automations(hass, entry, pickup, entities, temp):
     snapshot["items"].append(row)
     co.async_set_updated_data(copy.deepcopy(snapshot))
     await hass.async_block_till_done()
-    assert set(record) == {"count","pickup","follow","1件快递可以取件了。"}, record
-    assert len(events)==1 and "DEMO-123" not in str(events)
+    assert set(record) == {"count","pickup","follow","1件快递到驿站了，请记得取件。"}, record
+    assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events)
     record.clear()
     row["scan_ref"] = "next"
+    row["pickup_station"] = ""
     co.async_set_updated_data(copy.deepcopy(snapshot))
     await hass.async_block_till_done()
     assert set(record)=={"follow","1件快递可以取件了。"}, record
@@ -165,8 +168,9 @@ async def fixture():
     with tempfile.TemporaryDirectory() as temp:
         m=Manager(temp)
         m.store.put("demo",dict(id="demo", name="本地样例", site="jd", last=1234,
-            enabled=False, state="ok", rows=[dict(parcel_id="test",title="样例",pickup_code="DEMO-123",
-            canonical_status="ready_for_pickup",tracking_number="DEMO12345")]))
+            enabled=False, state="ok", rows=[dict(parcel_id="test",title="样例",
+            canonical_status="in_transit",tracking_number="DEMO12345")]))
+        await m.request('ticket',{'id':'demo','parcel':'test','code':'DEMO-123','station':'模拟驿站'},'fixture')
         runner=web.AppRunner(build(m,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
         await runner.setup()
         await web.TCPSite(runner,"127.0.0.1",0,ssl_context=tls(Path(temp),"127.0.0.1")).start()

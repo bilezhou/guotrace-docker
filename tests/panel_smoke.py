@@ -22,7 +22,7 @@ guotrace-docker-panel{height:100vh}</style>
 <script type="module">
 const box=document.querySelector('guotrace-docker-panel');
 const list=[{title:'折叠收纳箱',route_cities:['南京','上海','杭州'],group:'ready_for_pickup',
-  pickup_code:'示例 01',pickup_station:'示例驿站',followed:true},
+  pickup_code:'示例 01',pickup_source:'manual',pickup_station:'示例驿站',followed:true},
   {title:'笔记本',route_cities:['广州','南昌'],predicted_cities:['杭州'],group:'in_transit'},
   {title:'露营水杯',route_cities:['苏州','上海'],group:'out_for_delivery'}];
 const groups=['all','in_transit','ready_for_pickup','out_for_delivery','pending_shipment','exception','other','done'];
@@ -70,6 +70,7 @@ async def test():
             page.on("pageerror",lambda e:errors.append(str(e)))
             await page.goto("http://127.0.0.1:"+str(runner.addresses[0][1]))
             await page.wait_for_selector(".gt-pin")
+            await expect(page.locator('article strong')).to_have_text('补录取件码 示例 01')
             if os.getenv("GT_PANEL_SCREEN"):
                 await page.screenshot(path=os.environ["GT_PANEL_SCREEN"])
             await page.click("article h4")
@@ -77,6 +78,7 @@ async def test():
             await expect(page.locator("dialog")).to_have_count(0)
             await page.click(".gt-map-info button:has-text('查看物流')")
             await expect(page.locator("dialog input")).to_have_value("gt_example0")
+            await expect(page.locator("dialog")).to_contain_text("补录取件码")
             await page.keyboard.press("Escape")
             await page.select_option("#account","demo")
             await page.click("[data-k=in_transit]")

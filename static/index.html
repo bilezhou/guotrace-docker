@@ -55,14 +55,14 @@
  <section id="dashboard">
  <div id="totals"></div>
  <div class="filters">
- <div class="search"><input id="search" type="search" aria-label="搜索" placeholder="搜索商品、备注、快递公司或单号"></div>
+ <div class="search"><input id="search" type="search" aria-label="搜索" autocomplete="off" placeholder="搜索商品、备注、公司、单号、驿站或取件码"></div>
  <select id="account" aria-label="账号筛选"></select>
  <select id="retention" aria-label="结束订单保留时间"><option value="0">仅未完成</option><option value="3">完成 3 天内</option><option value="7">完成 7 天内</option><option value="14" selected>完成 14 天内</option><option value="30">完成 30 天内</option><option value="-1">全部时间</option></select>
  <button id="hidden">已隐藏</button>
  </div>
  <div id="layout"><div id="map" hidden></div><div id="list"></div></div>
  </section>
- <footer>GuoTrace &nbsp; · &nbsp; Docker 0.2.1 <span>数据保存在本机</span></footer>
+ <footer>GuoTrace &nbsp; · &nbsp; Docker 0.2.2 <span>数据保存在本机</span></footer>
 </main>
 </div>
 <dialog id="modal"><header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header><div id="content"></div></dialog>

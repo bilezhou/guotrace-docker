@@ -84,19 +84,23 @@ function rows(){
    if(p.hidden!==hiding)continue;
    const status=p.canonical_status;
    p.g=['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other');
-   p.t=stamp(p.signed_time)||stamp(p.latest_time)||stamp(p.order_time);
-   if(!hiding&&p.g==='done'&&days!==-1&&(!days||!p.t||p.t<Date.now()-days*86400000))continue;
-   if(query&&![p.title,p.note,p.carrier,p.tracking_number,p.pickup_station].some(v=>v?.toLowerCase().includes(query)))continue;
+   p.t=stamp(p.sort_time);
+   p.matches=!query||[p.title,p.note,p.carrier,p.tracking_number,p.pickup_station,p.pickup_code].some(v=>v?.toLowerCase().includes(query));
    candidates.push(p)
   }
  }
- const seen=new Set();
- return candidates.sort((a,b)=>b.t-a.t||Number(!!b.pickup_code)-Number(!!a.pickup_code)).filter(p=>{
-  const id=p.tracking_number?.toUpperCase();
-  if(!id||hiding||id.includes('*'))return true;
-  if(seen.has(id))return false;
-  seen.add(id);return true;
- }).sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
+ const seen=new Map(),unique=[];
+ for(const p of candidates.sort((a,b)=>b.t-a.t||Number(b.g==='done')-Number(a.g==='done')||Number(!!b.pickup_code)-Number(!!a.pickup_code))){
+  const id=p.tracking_number?.trim().toUpperCase();
+  if(id&&!hiding&&!id.includes('*')){
+   const prior=seen.get(id);
+   if(prior){prior.matches||=p.matches;prior.followed||=p.followed;continue}
+   seen.set(id,p)
+  }
+  unique.push(p)
+ }
+ return unique.filter(p=>p.matches&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
+  .sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
 }
 function render(){
  const accounts=page==='accounts',map=page==='map';
@@ -129,7 +133,7 @@ function render(){
   const node=document.createElement('article');
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
-    (p.pickup_code?'<div class="pickup">取件码 <b>'+esc(p.pickup_code)+'</b></div>':'')+
+    (p.pickup_code?'<div class="pickup">'+(p.pickup_source==='manual'?'补录取件码':'取件码')+' <b>'+esc(p.pickup_code)+'</b></div>':'')+
     '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
   node.onclick=e=>{if(!e.target.closest('button'))map?view?.locate(p):detail(p)};
@@ -158,17 +162,38 @@ async function showMap(entries,gen){
  }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
 }
 
+function ticketEditor(p){
+ if(!p.can_add_ticket||p.hidden)return '';
+ const edit=p.pickup_source==='manual';
+ return '<details class="ticket"><summary>'+(edit?'编辑补录 · 有效至 '+esc(date(p.manual_until)):'补录取件码')+'</summary>'+
+  '<form id="ticketForm" autocomplete="off"><p class="fine">保存后这件包裹会显示为待取件，最多保留 7 天。共用此网页和有 HA 明细权限的人都能看到，已开启的提醒可能触发。不会发给购物平台。</p>'+
+  '<label>取件码<input id="ticketCode" required minlength="2" maxlength="32" placeholder="例如 03-008" value="'+esc(edit?p.pickup_code:'')+'"></label>'+
+  '<label>驿站简称（选填）<input id="ticketStation" maxlength="60" placeholder="例如 小区东门" value="'+esc(p.manual_station)+'"></label>'+
+  '<div class="btns"><button class="primary">保存取件码</button>'+(edit?'<button type="button" class="danger" id="clearTicket">撤销补录</button>':'')+'</div></form></details>'
+}
 function detail(p){
  const params={id:p.entry_id,parcel:p.parcel_id};
  panel('包裹详情','<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.title)+'</h3><small>'+esc(p.a.name)+' · '+esc(p.carrier||sites[p.a.site])+'</small></div></div>'+
  (p.tracking_number?'<button id="copy" class="soft">复制单号　'+esc(p.masked_tracking_number)+'</button>':'')+
- (p.pickup_code?'<button id="code" class="pickup">复制取件码　<b>'+esc(p.pickup_code)+'</b></button>':'')+
+ (p.pickup_code?'<button id="code" class="pickup">'+(p.pickup_source==='manual'?'复制补录码':'复制取件码')+'　<b>'+esc(p.pickup_code)+'</b></button>':'')+
  '<p>'+esc([p.pickup_station,p.estimated_delivery,p.latest_event].filter(Boolean).join(' · '))+'</p>'+
+ ticketEditor(p)+
  '<label>HA 物流提醒<select id="watch">'+opt('auto','跟随账号设置（'+(p.a.follow_all?'已关注':'未关注')+'）',p.a.watch?.[p.parcel_id]==null?'auto':'')+opt('yes','★ 关注此包裹',p.a.watch?.[p.parcel_id]===true?'yes':'')+opt('no','不关注此包裹',p.a.watch?.[p.parcel_id]===false?'no':'')+'</select></label><p class="fine">在 HA 创建「裹迹 Docker · 包裹动态提醒」，选择「只提醒已关注」。关注后从下一次物流变化开始提醒。</p>'+
  '<div class="edit"><input id="note" maxlength="100" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
  '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">更新轨迹</button>':'')+'</div><div id="timeline"></div>');
  function trace(events){$('#timeline').innerHTML=events?.length?events.map(e=>'<div class="event"><small>'+esc([date(e.time)||e.time,e.location].filter(Boolean).join(' · '))+'</small><div>'+esc(e.text)+'</div></div>').join(''):'<p>平台尚未返回可用轨迹。</p>'}
  trace(p.timeline);
+ const form=$('#ticketForm');
+ if(form){
+  const save=(remove,button)=>run(async()=>{
+   const input=remove?{remove:true}:{code:$('#ticketCode').value,station:$('#ticketStation').value};
+   await api('ticket',{...params,...input});
+   if(form.isConnected)modal.close();
+   await update();toast(remove?'已撤销补录，恢复平台状态':'取件码已保存，可在待取件中查看')
+  },button);
+  form.onsubmit=e=>{e.preventDefault();save(false,form.querySelector('.primary'))};
+  if($('#clearTicket'))$('#clearTicket').onclick=e=>save(true,e.currentTarget)
+ }
  for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
   if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
  }

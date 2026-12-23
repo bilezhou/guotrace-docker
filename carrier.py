@@ -11,6 +11,8 @@ from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRa
                         CainiaoConnectionError, CainiaoError, parse_cookie_header)
 from engine.providers import create_provider_client, JdInternationalRedirect
 from engine.web_login import import_session, manual_cookie
+from engine.models import DetailRotation
+from pickup import reconcile
 from workspace import Notice
 
 
@@ -68,6 +70,8 @@ def serialize(snapshot, entry):
     for item in snapshot.parcels:
         row = item.as_dict()
         row.pop('account_id', None)
+        if item.pickup_withheld:
+            row['pickup_withheld'] = True
         row['image_url'] = safe_image(row.get('image_url'))
         row['entry_id'] = entry
         rows.append(row)
@@ -108,6 +112,11 @@ async def read_account(account):
         raise Notice('账号身份发生变化，本次未保存。')
     async with http() as session:
         client = create_provider_client(session, site, creds)
+        rotation = getattr(client, 'rotation', None)
+        if isinstance(rotation, DetailRotation):
+            rotation.cursor = account.get('detail_cursor', 0)
+        else:
+            rotation = None
         if site == 'jd' and account.get('profile') and client.site == 'desktop':
             client.browser_profile = account['profile']
         # The first real list request is also the login check. Do not request it twice.
@@ -140,6 +149,9 @@ async def read_account(account):
                   'state': 'partial' if snapshot.partial else 'ok',
                   'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
                   'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
+        if rotation:
+            result['detail_cursor'] = rotation.cursor
+        reconcile(result, previous, rotation, snapshot.partial)
         if snapshot.partial and issue == 'token_refresh':
             result['message'] = '临时令牌更新未完成，已保留本次读到的记录。请等待下次同步。'
         elif snapshot.partial and issue == 'limited':

@@ -98,7 +98,7 @@ class DockerParcels extends HTMLElement {
    const node=document.createElement('article');
    node.innerHTML=(p.image_url&&c.show_images!==false?'<img loading="lazy" referrerpolicy="no-referrer" src="'+safe(p.image_url)+'" alt="">':'')+
       '<div><b>'+(p.followed?'★ ':'')+safe(states[p.group])+'</b> <small>'+safe([p.carrier,c.show_account!==false?p.account:''].filter(Boolean).join(' · '))+'</small><h4>'+safe(p.title)+'</h4>'+
-      (p.pickup_code&&c.show_pickup!==false?'<strong>取件码 '+safe(p.pickup_code)+'</strong>':'')+
+      (p.pickup_code&&c.show_pickup!==false?'<strong>'+(p.pickup_source==='manual'?'补录取件码 ':'取件码 ')+safe(p.pickup_code)+'</strong>':'')+
       '<small>'+safe(p.pickup_station||p.estimated_delivery||p.latest_time)+'</small>'+(this.map?'<br><button class="gt-locate">定位</button>':'')+(!compact?'<button class="summary">查看物流</button>':'')+'</div>';
    const summary=node.querySelector('.summary');if(summary)summary.onclick=()=>this.detail(p,server);
    if(map)node.onclick=e=>{if(!e.target.closest('button'))this.view?.locate(p)};
@@ -114,7 +114,7 @@ class DockerParcels extends HTMLElement {
   const path=Array.isArray(cities)?cities.map(x=>typeof x==='string'?x:x?.city||x?.name).filter(Boolean).join(' → '):'';
   const lines=[['物流状态',states[p.group]],['快递公司',p.carrier],['运单',p.masked_tracking_number],
     ['最新时间',p.latest_time],['扫描城市',path],['预计送达',p.estimated_delivery],
-    ['取件站',p.pickup_station],['取件码',this.config.show_pickup!==false&&p.pickup_code]];
+    ['取件站',p.pickup_station],[p.pickup_source==='manual'?'补录取件码':'取件码',this.config.show_pickup!==false&&p.pickup_code]];
   dialog.innerHTML='<header><b>物流摘要</b><button aria-label="关闭">✕</button></header><h4>'+safe(p.title)+'</h4>'+
     lines.filter(([,v])=>v).map(([k,v])=>'<p><small>'+k+'　</small>'+safe(v)+'</p>').join('')+
     (p.watch_id?'<label>蓝图跟踪标识<input readonly aria-label="蓝图跟踪标识" value="'+safe(p.watch_id)+'"></label><p><small>'+(p.followed?'★ 已关注':'未关注')+' · 在 Docker 的包裹详情中设置关注</small></p>':'')+
@@ -126,7 +126,7 @@ class DockerParcels extends HTMLElement {
  }
  async mount(box,entries,gen,server){
   try {
-   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.2.1');
+   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.2.2');
    if(gen!==this.gen)return;
    const map=await mountMap(box,entries,{version:1,current:()=>gen===this.gen,timestamp:t=>Date.parse(t)||0,
      dark:this.dark,size:40,selected:this.selected,save:id=>this.selected=id,details:p=>this.detail(p,server),reveal:r=>r.node?.scrollIntoView({block:'nearest'})});

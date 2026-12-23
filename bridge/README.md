@@ -5,6 +5,7 @@
 3. 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，粘贴 Docker 的局域网 HTTPS 地址和只读令牌。
 4. 刷新浏览器，在侧边栏查看「裹迹 Docker」。明细授权可以使用城市地图。打开「设置 → 自动化与场景 → 蓝图」，选择「裹迹 Docker · 新增待取件提醒」或「裹迹 Docker · 包裹动态提醒」。[图文教程](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/automation.md)
 5. 在仪表盘选择「添加卡片 → 裹迹 Docker」。手动卡片类型为 `custom:guotrace-docker-card`。完整列表可用地图，设置 `card_height: 360` 可在首页显示紧凑列表。
-HA 每分钟读取 NAS 缓存。全部账号和各账号均有状态传感器。隐藏件排除，完成件统计近 14 天。明细模式下，待取件实体的 parcels 属性可包含 pickup_code 和 pickup_station。有该实体读取权限的用户均能看到相关内容。
+
+HA 每分钟读取 NAS 缓存。全部账号和各账号均有状态传感器。隐藏件排除，完成件统计近 14 天。明细模式下，待取件实体的 `parcels` 属性可包含 `pickup_code` 和 `pickup_station`。[在 Docker 网页补录的取件码](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#补录取件码)会标注 `pickup_source: manual`。有该实体读取权限的用户均能看到相关内容。
 
 仅限可信局域网。无需向 Docker 提供 HA 管理令牌。令牌可在 Docker 网页撤销或重新生成。更新令牌后，在 HA 的连接器条目中重新配置。连接器可与旧版裹迹集成并存，设备和实体各自独立。

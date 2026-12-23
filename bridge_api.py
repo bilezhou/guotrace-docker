@@ -11,7 +11,7 @@ import time
 import zipfile
 from urllib.parse import urlsplit
 
-from engine.models import _parse_event_time
+from pickup import display_rows
 from vault import replace
 
 ACTIVE = ('ready_for_pickup', 'in_transit', 'out_for_delivery', 'pending_shipment', 'exception')
@@ -119,24 +119,23 @@ class Bridge:
 
         groups = []
         merged = {}
-        cutoff = time.time() - 14*86400
+        now = time.time()
+        cutoff = now - 14*86400
         for a in accounts.values():
             group = {k:a.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'enabled')}
             items = group['items'] = []
             hidden = set(a.get('hidden', ()))
-            for n, row in enumerate(a.get('rows', ())):
+            for n, row in enumerate(display_rows(a, now)):
                 if row.get('parcel_id') in hidden:
                     continue
                 status = row.get('canonical_status')
                 label = 'done' if status in CLOSED else status if status in ACTIVE else 'other'
-                dt = _parse_event_time(str(row.get('signed_time') or row.get('latest_time') or row.get('order_time') or ''))
-                stamp = dt.timestamp() if dt else 0
-                if label == 'done' and stamp < cutoff:
-                    continue
+                stamp = row['sort_time']
+                expired = label == 'done' and stamp < cutoff
                 number = (row.get('tracking_number') or '').strip().upper()
                 unique = number if number and '*' not in number else None
                 item = {'group':label}
-                if details:
+                if details and not expired:
                     item.update({k:row.get(k,'') for k in FIELDS})
                     item['route_cities'] = city_route(row)
                     for key in ("origin_city", "destination_city"):
@@ -155,14 +154,18 @@ class Bridge:
                         item['scan_ref'] = alias("scan:" + row['latest_event'])
                     if label == 'ready_for_pickup':
                         item.update({k:row.get(k,'') for k in ('pickup_station','pickup_code')})
-                items.append(item)
+                        if row.get('pickup_source') == 'manual':
+                            item['pickup_source'] = 'manual'
+                if not expired:
+                    items.append(item)
                 unique = unique or (a['id'], n)
-                rank = (stamp, bool(row.get('pickup_code')))
+                rank = (stamp, label == 'done', bool(row.get('pickup_code')))
                 previous = merged.get(unique)
                 if not previous or rank > previous[0]:
-                    merged[unique] = (rank, dict(item, entry_id=a['id']))
-                if details and previous:
+                    # A completed copy outside the window still supersedes older scans.
+                    merged[unique] = (rank, None if expired else dict(item, entry_id=a['id']))
+                if details and previous and previous[1] and not expired:
                     merged[unique][1]['followed'] = item['followed'] or previous[1]['followed']
             groups.append(group)
         return {'schema':1, 'instance':self.state['instance'], 'details':details, 'accounts':groups,
-                'items':[v[1] for v in merged.values()]}
+                'items':[v[1] for v in merged.values() if v[1] is not None]}

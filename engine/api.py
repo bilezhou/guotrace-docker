@@ -32,6 +32,7 @@ from .const import (
 )
 from .models import (
     COMPLETED_STATUSES,
+    DetailRotation,
     Parcel,
     ParcelSnapshot,
     ParcelStatus,
@@ -588,7 +589,7 @@ class CainiaoClient:
         self._user_agent = user_agent
         self._account_id, self._account_hint = cookie_identity(cookie)
         self._detail_cache: dict[str, dict[str, Any]] = {}
-        self._detail_cursor = 0
+        self.rotation = DetailRotation()
         self.sync_stage = "sync"
         self.sync_issue = ""
 
@@ -1283,10 +1284,7 @@ class CainiaoClient:
         ] or parcels
         if candidates and limit and not skip_details:
             self.sync_stage = "detail"
-            cursor = self._detail_cursor % len(candidates)
-            rotated = candidates[cursor:] + candidates[:cursor]
-            attempted = 0
-            for parcel in rotated[:limit]:
+            for parcel in self.rotation.select(candidates, limit):
                 try:
                     detail = await self._async_detail(parcel.tracking_number)
                 except CainiaoTokenError:
@@ -1303,12 +1301,9 @@ class CainiaoClient:
                     raise
                 except CainiaoError as err:
                     _LOGGER.debug("Unable to enrich parcel (%s)", type(err).__name__)
-                    attempted += 1
                     continue
                 self._detail_cache[parcel.tracking_number.upper()] = detail
                 self._apply_detail(parcel, detail)
-                attempted += 1
-            self._detail_cursor = (cursor + attempted) % len(candidates)
 
         untracked.sort(key=lambda row: row["date"], reverse=True)
         updated_at = datetime.now(timezone.utc).isoformat()

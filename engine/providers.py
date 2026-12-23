@@ -71,7 +71,7 @@ from .const import (
     PROVIDERS,
 )
 from .models import (
-    COMPLETED_STATUSES, Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent,
+    COMPLETED_STATUSES, DetailRotation, Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent,
     _parse_event_time, newest_event, normalize_status,
 )
 from .web_login import LOGIN_PAGES, SessionImportError, validate_jd_hk_pair
@@ -238,6 +238,7 @@ class BaseProvider:
 
     def __init__(self, session: ClientSession) -> None:
         self._session = session
+        self.rotation = DetailRotation()
 
     @property
     def credential_updates(self) -> dict[str, Any]:
@@ -1153,9 +1154,10 @@ class PinduoduoClient(BaseProvider):
         awaiting = {k: ref for k, ref in awaiting.items() if len(orders[ref.order_sn]) == 1}
         candidates = [i for i, p in enumerate(parcels) if p.canonical_status not in COMPLETED_STATUSES]
         candidates.sort(key=lambda i: parcels[i].tracking_number.upper() not in priority)
-        selected = candidates[:max(0, detail_limit)]
+        selected = []
         self.sync_stage = "detail"
-        for index in selected:
+        for index in self.rotation.select(candidates, detail_limit, parcels):
+            selected.append(index)
             parcel = parcels[index]
             try:
                 ref = awaiting.get(parcel.tracking_number.upper())
@@ -1659,9 +1661,8 @@ class XiaomiClient(BaseProvider):
             parcel.refresh_status()
             parcels.append(parcel)
             raw_by_tracking[tracking] = raw
-        for parcel in [item for item in parcels if item.canonical_status not in COMPLETED_STATUSES][
-            : max(0, detail_limit)
-        ]:
+        candidates = [item for item in parcels if item.canonical_status not in COMPLETED_STATUSES]
+        for parcel in self.rotation.select(candidates, detail_limit):
             try:
                 parcel.timeline = await self._detail(raw_by_tracking[parcel.tracking_number]) or parcel.timeline
                 parcel.refresh_status()
@@ -1718,6 +1719,7 @@ class TaobaoClient(BaseProvider):
         super().__init__(session)
         self._cookie = str(data.get(CONF_COOKIE, "")).strip()
         self._cainiao = CainiaoClient(session, self._cookie)
+        self.rotation = self._cainiao.rotation
         self.account_id, self.account_hint = _cookie_account(self.platform, self._cookie)
 
     @property

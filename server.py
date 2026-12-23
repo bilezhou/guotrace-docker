@@ -20,6 +20,7 @@ from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
 from vault import Vault, tls
 from bridge_api import Bridge, bridge_zip
+from pickup import display_rows, update_ticket
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
@@ -30,8 +31,10 @@ NOW = lambda: int(time.time())
 
 
 def visible(account):
-    return {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message', 'rows',
+    result = {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message',
                                        'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
+    result['rows'] = list(display_rows(account))
+    return result
 
 
 class Manager:
@@ -233,6 +236,10 @@ class Manager:
             row = next((r for r in account['rows'] if r['parcel_id']==pid), None)
             if row is None:
                 raise Notice('该包裹已更新，请刷新列表。')
+            if action == 'ticket':
+                updated = update_ticket(account, row, data)
+                self.store.put(aid, updated)
+                return {}
             if action == 'timeline':
                 if account['state'] in PAUSED:
                     raise Notice('请先恢复账号登录。')
@@ -358,7 +365,7 @@ def build(manager, digest, host, port):
         return result
 
     async def health(request):
-        return web.json_response({'status':'ok','version':'0.2.1'})
+        return web.json_response({'status':'ok','version':'0.2.2'})
 
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
@@ -369,7 +376,7 @@ def build(manager, digest, host, port):
         if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
             raise web.HTTPUnauthorized()
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
-                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.1.zip"'})
+                            headers={'Content-Disposition':'attachment; filename="GuoTrace-Bridge-0.2.2.zip"'})
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
     app.cleanup_ctx.append(manager.lifecycle)
