@@ -33,6 +33,55 @@ dialog{border:1px solid var(--line);width:min(520px,94%);max-width:none;max-heig
 @media(max-width:920px){#totals{gap:7px}.total{padding:12px}.total strong{font-size:23px}nav{margin:0}#gate{grid-template-columns:46% 1fr}.welcome{padding:30px}.welcome h1{font-size:22px}.filters{flex-wrap:wrap}.search{flex-basis:100%}.filters select{flex:1}.split{display:block}#map{position:relative;top:auto;height:50dvh;min-height:340px;margin-bottom:15px}.actions{flex:none}.headline{flex-wrap:wrap}}
 @media(max-width:680px){.brand img{width:33px;height:33px}.brand{font-size:20px}.brand span{font-size:14px}.top .wrap{height:auto;padding:12px 0;flex-wrap:wrap}nav{order:3;width:100%;gap:4px}nav button{flex:1;padding:9px 4px}.headline{padding:22px 0 14px}.headline h1{font-size:24px}.headline p{font-size:12px}.actions{width:100%}.actions button{flex:1}.total{gap:3px;padding:11px 14px}.total strong{font-size:21px}.total span{font-size:12px}#totals{grid-template-columns:repeat(4,1fr)}#totals .total:first-child{grid-row:span 2;justify-content:center;align-items:center}#totals .total:first-child strong{font-size:30px}.filters{gap:6px;margin:12px 0}.filters select,.filters button{padding:6px;font-size:13px}.filters input{font-size:16px}.parcel,.account{padding:15px}#list,#accounts{gap:10px}#content,dialog header{padding:16px}.photo{height:76px;width:76px}.line{gap:5px}.edit{gap:6px}.edit button,.btns button{padding:9px 10px}.gt-map-key{gap:6px!important}.gt-map-info{padding:8px}.gt-map-info button{padding:7px}#gate{display:block;width:92%;margin:5vh auto}.welcome{padding:22px 24px;position:relative;overflow:hidden}.welcome svg{position:absolute;right:-35px;top:-17px;width:48%}.welcome h1{font-size:18px;margin-top:22px}.welcome p{display:none}#unlock{padding:30px 24px}#unlock h2{font-size:24px}#unlock label{margin-top:18px}}
 
+.security,.security button,.secret,.pickup{display:flex;align-items:center;gap:7px}
+.security svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.8}
+.security button{padding:9px 12px}
+.secret{position:relative;margin:6px 0 16px}
+.secret input,#unlock .secret input{width:100%;font-size:16px;padding:12px 64px 12px 14px}
+.secret button,#unlock .secret button{position:absolute;right:6px;width:auto;padding:7px 10px;margin:0;color:var(--teal);font-size:14px;border:0;background:var(--soft);border-radius:7px}
+#unlock label{margin-top:16px}
+#accessHelp{font-size:13px;color:var(--muted)}
+#accessHelp summary{cursor:pointer;color:var(--teal);font-weight:600}
+#accessHelp p{margin-top:6px;font-size:13px}
+#accessForm label{margin:16px 0 0}
+#accessForm label:first-child{margin-top:0}
+#accessForm small{display:block;margin-top:-9px}
+#accessForm .btns{justify-content:flex-end;margin-top:20px}
+#accessForm .btns button{min-height:44px}
+#accessError{color:var(--warn);background:var(--warm);font-size:14px;border-radius:10px;padding:10px}
+#alert{width:100%;border:none;text-align:left;color:var(--warn);white-space:normal;overflow-wrap:anywhere}
+.filters select{max-width:23%}
+#moreFilters{display:none}
+#meta{overflow-wrap:anywhere}
+.pickup{white-space:normal;text-align:left}
+.pickup b{font-variant-numeric:tabular-nums;letter-spacing:.035em;min-width:0;user-select:all}
+.pickup span{flex:none;font-size:13px}
+.pickup span:last-child{margin-left:auto;border-left:1px solid currentColor;padding-left:12px;line-height:1}
+.total[data-group=ready_for_pickup].available:not(.active){background:var(--soft);border-color:var(--teal)}
+.total[data-group=ready_for_pickup].available:not(.active) :is(span,strong){color:var(--teal)}
+@media(max-width:920px){
+ .filters select{max-width:100%}
+ .security button{padding:9px}
+ .top nav button{padding-inline:10px}
+}
+@media(max-width:680px){
+ .actions.manage,.actions:has(#versions:not([hidden])){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .actions button{padding-inline:6px}
+ .filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .search{grid-column:span 3}
+ #moreFilters{display:block;height:44px}
+ #moreFilters.active:after{content:' •'}
+ .filters:not(.expanded)>:is(select,#followed,#hidden){display:none}
+ .filters select,.filters #followed,.filters #hidden{width:100%;grid-column:span 2}
+ .filters button{height:38px}
+ .total{padding-block:7px}
+ .headline{padding:14px 0 10px}
+ .security{gap:4px}
+ .security button{font-size:13px}
+ .security svg{width:16px}
+}
+@media(max-width:355px){.top .brand span{display:none}.total{padding-inline:7px}}
+
 /* GuoTrace v0.11.15 offline map */
       .gt-map-count, .gt-map-key, .gt-map-info small { font-size:12px; color:var(--gt-muted); }
       .gt-map-stage { position:relative; flex:1; min-height:128px; background:var(--gt-accent-soft); }

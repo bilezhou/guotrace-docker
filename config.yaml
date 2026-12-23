@@ -1,6 +1,6 @@
 name: 裹迹 Docker
 slug: guotrace
-version: "0.3.1"
+version: "0.3.2"
 description: 多账号快递查询、地图和取件提醒，可搭配裹迹 Docker 只读连接器。
 url: https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/DOCS.md
 stage: experimental

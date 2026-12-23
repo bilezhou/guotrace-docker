@@ -3,7 +3,6 @@ import asyncio
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass
-import hashlib
 import hmac
 import logging
 import math
@@ -24,6 +23,7 @@ from vault import Vault, tls
 from bridge_api import Bridge, bridge_zip
 from pickup import display_rows, update_ticket
 from updates import Updates, VERSION
+from access import AccessCode
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
@@ -41,6 +41,8 @@ class WebSession:
     idle: int
     expires: float
     deadline: float
+    setup_token: str = ''
+    setup_until: float = 0
 
     @classmethod
     def start(cls, minutes):
@@ -358,6 +360,7 @@ class Manager:
 
 
 def build(manager, digest, host, port):
+    access = AccessCode(manager.store.path, digest)
     origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
 
     @web.middleware
@@ -395,18 +398,42 @@ def build(manager, digest, host, port):
         if not isinstance(data,dict):
             raise web.HTTPBadRequest()
         action = request.match_info['action']
-        if action == 'unlock':
-            manager.limit(('login',request.remote), 10, 90)
-            if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),digest):
-                raise Notice('访问码不正确。')
-            session = WebSession.start(data.get('idle_minutes', 60))
-            token = secrets.token_urlsafe(32)
-            manager.sessions.pop(request.cookies.get(COOKIE,''), None)
-            manager.sessions[token] = session
-            result = web.json_response({'ok':True})
-            session.attach(result, token, renew=True)
-            return result
         user = request.cookies.get(COOKIE,'')
+        if action in ('unlock', 'change_access'):
+            if action == 'change_access':
+                manager.session(user)
+            manager.limit((action,request.remote), 10, 90)
+            async with access.lock:
+                body = {'ok':True}
+                if action == 'unlock':
+                    if not await access.matches(data.get('key')):
+                        raise Notice('访问码不正确。')
+                    session = WebSession.start(data.get('idle_minutes', 60))
+                    if access.record is None:
+                        session.setup_token = body['setup_token'] = secrets.token_urlsafe(32)
+                        session.setup_until = time.monotonic() + 300
+                    manager.sessions.pop(user, None)
+                else:
+                    session = manager.session(user)
+                    if 'setup_token' in data:
+                        proof = data['setup_token']
+                        if (access.record is not None or not session.setup_token or
+                                session.setup_until <= time.monotonic() or not isinstance(proof, str)
+                                or not proof.isascii() or not hmac.compare_digest(session.setup_token, proof)):
+                            raise Notice('设置时间已过，请关闭窗口，从右上角「访问码」重新修改。')
+                    elif not await access.matches(data.get('current')):
+                        raise Notice('当前访问码不正确。')
+                    record = await access.prepare(data.get('new_key'))
+                    manager.session(user)  # The browser could have locked while deriving the new key.
+                    access.save(*record)
+                    manager.sessions.clear()
+                    session.setup_token = ''
+                    session.touch()
+                token = secrets.token_urlsafe(32)
+                manager.sessions[token] = session
+                result = web.json_response(body)
+                session.attach(result, token, renew=True)
+            return result
         session = manager.session(user)
         active = action not in PASSIVE
         if active:

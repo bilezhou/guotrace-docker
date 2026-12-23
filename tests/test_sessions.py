@@ -1,5 +1,6 @@
 """Use fake local sessions. No merchants or external accounts are involved."""
 import hashlib
+import asyncio
 import tempfile
 import time
 from unittest import IsolatedAsyncioTestCase
@@ -7,6 +8,9 @@ from unittest import IsolatedAsyncioTestCase
 from aiohttp.test_utils import TestClient, TestServer
 
 from server import COOKIE, MAX_SESSION, Manager, WebSession, build
+from access import AccessCode
+from vault import tls
+from unittest.mock import patch
 
 
 class TestSessions(IsolatedAsyncioTestCase):
@@ -46,6 +50,57 @@ class TestSessions(IsolatedAsyncioTestCase):
             self.assertEqual(response.status,422)
             self.assertNotIn(COOKIE,response.cookies)
         self.assertFalse(self.manager.sessions)
+
+    async def test_setup_and_change_survive_restart_without_breaking_bridge(self):
+        tls(self.manager.store.path,'127.0.0.1')
+        bearer = 'Bearer '+self.manager.bridge.issue(True)['key']
+        first = await self.post('unlock',key='test')
+        proof = (await first.json())['setup_token']
+        user = first.cookies[COOKIE].value
+        other = (await self.post('unlock',key='test')).cookies[COOKIE].value
+        new = '测试新口令一'
+        for token in ('',other):
+            self.assertIn((await self.post('change_access',token,setup_token=proof,new_key=new)).status,(401,422))
+        result = await self.post('change_access',user,setup_token=proof,new_key=new)
+        self.assertEqual(result.status,200)
+        token = result.cookies[COOKIE].value
+        for old in (user,other):
+            self.assertEqual((await self.post('list',old)).status,401)
+        self.assertEqual((await self.post('unlock',key='test')).status,422)
+        self.assertNotIn('setup_token',await (await self.post('unlock',key=new)).json())
+        self.assertEqual((await self.post('change_access',token,setup_token=proof,new_key='replayed')).status,422)
+        self.assertEqual((await self.post('change_access',token,current='test',new_key='replayed')).status,422)
+        self.assertEqual((await self.post('change_access',token,current=new,new_key='next-key')).status,200)
+        fresh = Manager(self.manager.store.path)
+        self.assertTrue(fresh.bridge.valid(bearer))
+        access = AccessCode(fresh.store.path,hashlib.sha256(b'test').hexdigest())
+        self.assertTrue(await access.matches('next-key'))
+        self.assertFalse(await access.matches(new))
+        self.assertNotIn(b'next-key',access.path.read_bytes())
+        reset = AccessCode(fresh.store.path,hashlib.sha256(b'new-bootstrap').hexdigest())
+        self.assertTrue(await reset.matches('new-bootstrap'))
+        self.assertFalse(await reset.matches('next-key'))
+
+    async def test_failed_setup_keeps_sessions_and_original_code(self):
+        first = await self.post('unlock',key='test')
+        user = first.cookies[COOKIE].value
+        proof = (await first.json())['setup_token']
+        self.manager.sessions[user].setup_until = 0
+        self.assertEqual((await self.post('change_access',user,setup_token=proof,new_key='new-code')).status,422)
+        for value in (None, 'short', ' leading', 'a'*129, 'test\nline'):
+            self.assertEqual((await self.post('change_access',user,current='test',new_key=value)).status,422)
+        with patch('access.replace',side_effect=OSError()):
+            resp = await self.post('change_access',user,current='test',new_key='new-code')
+            self.assertEqual(resp.status,422)
+        self.assertEqual((await self.post('list',user)).status,200)
+        self.assertEqual((await self.post('unlock',key='test')).status,200)
+
+    async def test_only_one_concurrent_change_wins(self):
+        tokens = [(await self.post('unlock',key='test')).cookies[COOKIE].value for _ in range(2)]
+        responses = await asyncio.gather(*(self.post('change_access',t,current='test',new_key='test-new-'+str(i))
+                                           for i,t in enumerate(tokens)))
+        self.assertEqual(sorted(r.status for r in responses),[200,401])
+        self.assertEqual(len(self.manager.sessions),1)
 
     async def test_passive_reads_no_renewal_and_hard_limit(self):
         user = (await self.post('unlock',key='test',idle_minutes=480)).cookies[COOKIE].value

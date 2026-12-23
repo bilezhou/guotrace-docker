@@ -11,7 +11,7 @@ const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
 const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
 const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t)+'</option>';
 let data={accounts:[],busy:[]},page='list',group='all',hiding=false,filter='',view=null,selected=null,version=0;
-let token='',poll,timer,flowGeneration=0;
+let token='',poll,timer,flowGeneration=0,followed=false;
 const modal=$('#modal'),content=$('#content');
 let expiryTimer,expiresAt=0,lastActivity=0;
 const idleMinutes=()=>Number($('#idle').value==='custom'?$('#idleMinutes').value:$('#idle').value);
@@ -46,7 +46,9 @@ function lock(){
  $('#main').hidden=true;$('#gate').hidden=false;$('#password').value='';$('#password').focus();
  view?.dispose();view=null;data={accounts:[],busy:[]};selected=null;filter='';group='all';hiding=false;
  for(const id of ['map','list','totals','accounts','account','alert','meta'])$('#'+id).replaceChildren();
- $('#search').value='';
+ $('#search').value='';followed=false;$('#accessHelp').open=false;
+ $('.filters').classList.remove('expanded');$('#moreFilters').textContent='筛选';$('#moreFilters').setAttribute('aria-expanded','false');
+ $('#password').type='password';const reveal=$('[data-reveal=password]');reveal.textContent='显示';reveal.setAttribute('aria-pressed','false');
  if(modal.open)modal.close();
 }
 async function api(path,payload={},signal){
@@ -78,9 +80,49 @@ async function stopFlow(){
 }
 modal.addEventListener('close',()=>{document.body.append($('#toast'));stopFlow();content.replaceChildren();modal.className=''});
 $('#close').onclick=()=>modal.close();
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-reveal]');
+ if(!button)return;
+ const input=document.getElementById(button.dataset.reveal),show=input.type==='password';
+ input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';
+ button.setAttribute('aria-pressed',String(show))
+});
+function changeAccess(proof){
+ const field=(id,label,old=false)=>'<label for="'+id+'">'+label+'</label><div class="secret"><input type="password" id="'+id+'" required maxlength="128" autocomplete="'+(old?'current':'new')+'-password"><button type="button" data-reveal="'+id+'" aria-pressed="false">显示</button></div>';
+ panel(proof?'设置自己的访问码':'修改访问码',
+  '<form id="accessForm">'+(proof?'<p>已用初始码解锁。换成好记的长口令，下次就能直接使用。</p>':field('currentKey','当前访问码',true))+
+  field('newKey','新访问码')+'<small>至少 6 位，建议使用 12 位以上的独立口令。</small>'+
+  field('confirmKey','再次输入新访问码')+
+  '<p class="fine">保存后，其他浏览器需要重新解锁。快递账号和 HA 连接保持不变。</p>'+
+  '<p id="accessError" role="alert" hidden></p><div class="btns"><button type="button" id="later">'+(proof?'下次再说':'取消')+'</button><button type="submit" class="primary">保存访问码</button></div></form>');
+ const form=$('#accessForm'),error=$('#accessError');
+ $('#later').onclick=()=>modal.close();
+ $(proof?'#newKey':'#currentKey').focus();
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const save=form.querySelector('[type=submit]'),key=$('#newKey').value;
+  if(save.disabled)return;
+  const warn=(msg,selector)=>{error.hidden=false;error.textContent=msg;$(selector)?.focus()};
+  if([...key].length<6||key.trim()!==key)return warn('至少输入 6 位，首尾不要留空格。','#newKey');
+  if(key!==$('#confirmKey').value)return warn('两次输入的访问码不一致。','#confirmKey');
+  error.hidden=true;save.disabled=true;save.textContent='保存中…';
+  try{
+   await api('change_access',{new_key:key,...(proof?{setup_token:proof}:{current:$('#currentKey').value})});
+   if(form.isConnected)modal.close();
+   toast('访问码已更新，下次请使用新访问码。')
+  }catch(err){
+   if(form.isConnected)warn(err.message||'保存失败，请检查连接。',proof?'#newKey':'#currentKey')
+  }finally{save.disabled=false;save.textContent='保存访问码'}
+ }
+}
+$('#security').onclick=()=>changeAccess();
 $('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
- await api('unlock',{key:$('#password').value,idle_minutes:idleMinutes()});$('#password').value='';lastActivity=Date.now();await update();
-},$('#unlock button'))};
+ const result=await api('unlock',{key:$('#password').value,idle_minutes:idleMinutes()});
+ $('#password').value='';lastActivity=Date.now();
+ const bridge=location.hash==='#bridge';
+ await update();
+ if(result.setup_token&&!bridge&&!modal.open)changeAccess(result.setup_token)
+},$('#unlock button[type=submit]'))};
 $('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
 async function update(quiet=false){
  const next=await api('list');
@@ -99,14 +141,23 @@ function nav(next){
 }
 for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>nav(b.dataset.page);
 $('#account').onchange=e=>{filter=e.target.value;group='all';render()};
+$('#moreFilters').onclick=e=>{
+ const expanded=$('.filters').classList.toggle('expanded');
+ e.currentTarget.setAttribute('aria-expanded',String(expanded));
+ e.currentTarget.textContent=expanded?'收起':'筛选'
+};
 $('#search').oninput=()=>{group='all';render()};
 $('#retention').value=localStorage.getItem('gt.days')||'14';
 $('#retention').onchange=e=>{localStorage.setItem('gt.days',e.target.value);group='all';render()};
-$('#hidden').onclick=()=>{hiding=!hiding;group='all';render()};
+$('#hidden').onclick=()=>{hiding=!hiding;followed=false;group='all';render()};
+$('#followed').onclick=()=>{followed=!followed;group='all';render()};
 $('#add').onclick=()=>add();
-$('#refresh').onclick=e=>run(()=>sync(page==='accounts'?'':filter),e.currentTarget);
+$('#refresh').onclick=()=>run(()=>sync(page==='accounts'?'':filter));
 async function sync(id){
- const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
+ const refresh=$('#refresh');refresh.disabled=true;
+ try{
+  const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
+ }finally{refresh.disabled=page!=='accounts'&&filter?data.busy.includes(filter):data.busy.length>0}
 }
 function rows(){
  const query=$('#search').value.toLowerCase().trim();
@@ -135,7 +186,7 @@ function rows(){
   }
   unique.push(p)
  }
- return unique.filter(p=>p.matches&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
+ return unique.filter(p=>p.matches&&(!followed||p.followed)&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
   .sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
 }
 function render(){
@@ -144,25 +195,37 @@ function render(){
  const all=data.accounts;
  if(!all.some(a=>a.id===filter))filter='';
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
- $('#headline').textContent=accounts?'账号管理':map?'物流地图':'我的包裹';
- $('#meta').textContent=all.length?all.length+' 个账号　·　每 '+data.interval+' 分钟同步'+(data.busy.length?'　·　正在同步 '+data.busy.length+' 个账号':'　·　最近同步 '+(date(Math.max(...all.map(a=>a.last||0)))||'暂无')):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
+ $('#headline').textContent=accounts?'账号管理':map?'物流地图':hiding?'已隐藏包裹':followed?'已关注包裹':'我的包裹';
+ const scope=all.filter(a=>accounts||!filter||a.id===filter);
+ $('.actions').classList.toggle('manage',accounts);
+ $('#moreFilters').classList.toggle('active',!!(filter||followed||hiding||$('#retention').value!=='14'));
+ const busy=scope.filter(a=>data.busy.includes(a.id)).length;
+ const recent=date(Math.max(0,...scope.map(a=>a.last||0)));
+ const summary=scope.length===1?(filter&&!accounts?scope[0].name:scope[0].enabled?'每 '+data.interval+' 分钟同步':'自动同步已暂停'):scope.length+' 个账号';
+ $('#meta').textContent=all.length?summary+' · '+(busy?'正在同步 '+busy+' 个账号':recent?'最近同步 '+recent:'暂无同步记录'):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
  $('#dashboard').hidden=accounts;$('#accounts').hidden=!accounts;
  $('#ha').hidden=!accounts;
  $('#refresh').hidden=!all.length;
- $('#refresh').textContent=data.busy.length?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
+ $('#refresh').textContent=busy?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
+ $('#refresh').disabled=busy>0;
  $('#add').textContent='＋ 添加账号';
  $('#account').innerHTML=opt('','全部账号',filter)+all.map(a=>opt(a.id,a.name,filter)).join('');
- const bad=all.filter(a=>a.state!=='ok'&&(!filter||a.id===filter));
+ const bad=scope.filter(a=>a.state!=='ok');
  $('#alert').hidden=accounts||!bad.length;
- $('#alert').textContent=bad.map(a=>a.name+' · '+states[a.state]).join('　')+'　查看账号 →';
+ $('#alert').textContent=bad.length>1?bad.length+' 个账号需要处理，当前保留上次记录　查看账号 →':bad.map(a=>a.name+' · '+(states[a.state]||'需检查')).join('')+'　查看账号 →';
  $('#alert').onclick=()=>nav('accounts');
- $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏';
+ const hiddenCount=scope.reduce((n,a)=>n+a.rows.filter(p=>a.hidden?.includes(p.parcel_id)).length,0);
+ $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏 '+hiddenCount;
+ $('#hidden').setAttribute('aria-pressed',String(hiding));
+ $('#followed').hidden=hiding;$('#followed').classList.toggle('active',followed);
+ $('#followed').textContent=(followed?'★':'☆')+' 只看关注';$('#followed').setAttribute('aria-pressed',String(followed));
  view?.dispose();view=null;version++;
  $('#map').replaceChildren();$('#list').replaceChildren();$('#accounts').replaceChildren();
  if(accounts){renderAccounts();return}
  const list=rows();
  $('#totals').innerHTML=Object.entries(groups).map(([k,v])=>'<button class="total '+(k===group?'active':'')+'" data-group="'+k+'"><span>'+v+'</span><strong>'+list.filter(p=>k==='all'||p.g===k).length+'</strong></button>').join('');
  for(const el of document.querySelectorAll('.total'))el.onclick=()=>{group=el.dataset.group;render()};
+ $('[data-group=ready_for_pickup]').classList.toggle('available',list.some(p=>p.g==='ready_for_pickup'));
  const show=list.filter(p=>group==='all'||p.g===group);
  $('#layout').classList.toggle('split',map);$('#map').hidden=!map;
  if(!show.length)empty($('#list'),!all.length);
@@ -170,9 +233,11 @@ function render(){
   const node=document.createElement('article');
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
-    (p.pickup_code?'<div class="pickup">'+(p.pickup_source==='manual'?'补录取件码':'取件码')+' <b>'+esc(p.pickup_code)+'</b></div>':'')+
+    (p.pickup_code?'<button class="pickup"><span>'+(p.pickup_source==='manual'?'补录取件码':'取件码')+'</span><b>'+esc(p.pickup_code)+'</b><span>复制</span></button>':'')+
     '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
+  const ticket=node.querySelector('.pickup');
+  if(ticket)ticket.onclick=()=>copyText(p.pickup_code,ticket.querySelector('b'));
   node.onclick=e=>{if(!e.target.closest('button'))map?view?.locate(p):detail(p)};
   $('#list').append(node);
   return {id:p.entry_id+':'+p.parcel_id,title:p.note||p.title,parcel:p,node,image:p.image_url,eta:p.estimated_delivery}
@@ -187,8 +252,17 @@ function tag(p){
  return '<div class="line"><span class="badge '+p.g+'">'+(labels[p.canonical_status]||'其他')+'</span>'+(!p.a.enabled||!['ok','partial'].includes(p.a.state)?'<small>上次记录</small>':'')+'</div>'
 }
 function empty(node,first){
- node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+(first?'把第一个账号接进来':'这里暂时没有包裹')+'</h2><p>'+(first?'连接已有购物或快递账号，自动同步包裹和取件信息。':'换个筛选条件，或稍后再同步。')+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
- node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=false;group='all';$('#search').value='';$('#retention').value='-1';render()}}
+ const title=first?'把第一个账号接进来':$('#search').value.trim()?'没有匹配的包裹':group!=='all'?'暂无「'+groups[group]+'」包裹':hiding?'没有隐藏的包裹':followed?'暂无已关注的包裹':'这里暂时没有包裹';
+ const hint=first?'连接已有购物或快递账号，自动同步包裹和取件信息。':followed?'在包裹详情里选择「关注此包裹」，即可在这里查看。':'可以切换账号或调整已完成订单的显示时间。';
+ node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+title+'</h2><p>'+hint+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
+ node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=followed=false;group='all';$('#search').value='';render()}}
+}
+async function copyText(value,element){
+ try{await navigator.clipboard.writeText(value);toast('已复制')}
+ catch{
+  if(!element)return toast('无法复制，请允许浏览器使用剪贴板。');
+  getSelection()?.selectAllChildren(element);toast('已选中取件码，请长按或按 Ctrl+C 复制。')
+ }
 }
 async function showMap(entries,gen){
  const box=$('#map');
@@ -232,7 +306,7 @@ function detail(p){
   if($('#clearTicket'))$('#clearTicket').onclick=e=>save(true,e.currentTarget)
  }
  for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
-  if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
+  if($('#'+id))$('#'+id).onclick=()=>copyText(value,$('#'+id+' b'))
  }
  $('#watch').onchange=e=>run(async()=>{
   const value=e.target.value;

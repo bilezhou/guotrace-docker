@@ -37,8 +37,10 @@
  <svg viewBox="0 0 500 300" aria-hidden="true"><use href="#scene"/></svg>
  <h1>全家的快递，一处查看。</h1><p>从下单到取件，随时查看每一站。</p></section>
  <form id="unlock"><div class="kicker">GUOTRACE &nbsp; / &nbsp; NAS</div><h2>打开裹迹</h2>
- <p>输入这台服务器的管理访问码。</p>
- <label>访问码<input id="password" type="password" placeholder="请输入管理访问码" autocomplete="current-password" required></label>
+ <p>输入访问码，查看包裹和取件信息。</p>
+ <label for="password">访问码</label>
+ <div class="secret"><input id="password" type="password" placeholder="输入访问码" maxlength="128" autocomplete="current-password" required>
+ <button type="button" data-reveal="password" aria-pressed="false">显示</button></div>
  <label>无操作后自动锁定
   <select id="idle" autocomplete="off">
    <option value="15">15 分钟 · 共用设备</option>
@@ -55,25 +57,30 @@
  </label>
  <small id="idleHint">仅限本次浏览器会话。在共用设备上请使用短时锁定。</small>
  <button class="primary" type="submit">进入包裹中心 <span>→</span></button>
- <small>仅在可信的局域网内使用。离开时可点右上角「锁定」。</small></form>
+ <details id="accessHelp"><summary>首次使用或忘记访问码？</summary>
+ <p>首次打开请用安装时生成的访问码，HA 应用请用配置页设置的访问码。解锁后可自行修改。</p>
+ <p>忘记后请让这台服务器的管理员按安装教程重设初始码。仅在可信局域网内使用。</p></details></form>
 </main>
 <div id="main" hidden>
 <header class="top"><div class="wrap">
  <div class="brand"><img src="/guotrace/guotrace-logo.png" alt="">裹迹 <span>GuoTrace</span></div>
  <nav><button data-page="list">我的包裹</button><button data-page="map">物流地图</button><button data-page="accounts">账号管理</button></nav>
- <button id="lock" class="soft">锁定</button></div></header>
+ <div class="security"><button id="security" aria-label="修改访问码"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="M12 11L20 3M17 6l3 3M14 9l2 2"/></svg>访问码</button>
+ <button id="lock" class="soft">锁定</button></div></div></header>
 <main class="wrap">
  <div class="headline"><div><h1 id="headline"></h1><p id="meta"></p></div>
  <div class="actions"><button id="versions" hidden>版本更新</button><button id="ha" hidden>接入 HA</button><button id="refresh">刷新全部</button><button id="add" class="primary">添加账号</button></div></div>
- <div id="alert" hidden></div>
+ <button id="alert" hidden></button>
  <div id="accounts" hidden></div>
  <section id="dashboard">
  <div id="totals"></div>
  <div class="filters">
- <div class="search"><input id="search" type="search" aria-label="搜索" autocomplete="off" placeholder="搜索商品、备注、公司、单号、驿站或取件码"></div>
+ <div class="search"><input id="search" type="search" aria-label="搜索商品、备注、快递公司、单号、驿站或取件码" autocomplete="off" placeholder="搜商品、单号、取件码"></div>
+ <button id="moreFilters" aria-expanded="false">筛选</button>
  <select id="account" aria-label="账号筛选"></select>
  <select id="retention" aria-label="结束订单保留时间"><option value="0">仅未完成</option><option value="3">完成 3 天内</option><option value="7">完成 7 天内</option><option value="14" selected>完成 14 天内</option><option value="30">完成 30 天内</option><option value="-1">全部时间</option></select>
- <button id="hidden">已隐藏</button>
+ <button id="followed" aria-pressed="false">☆ 只看关注</button>
+ <button id="hidden" aria-pressed="false">已隐藏</button>
  </div>
  <div id="layout"><div id="map" hidden></div><div id="list"></div></div>
  </section>
