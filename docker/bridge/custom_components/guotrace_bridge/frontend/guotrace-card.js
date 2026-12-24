@@ -126,7 +126,7 @@ class DockerParcels extends HTMLElement {
  }
  async mount(box,entries,gen,server){
   try {
-   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.4.1');
+   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.4.2');
    if(gen!==this.gen)return;
    const map=await mountMap(box,entries,{version:1,current:()=>gen===this.gen,timestamp:t=>Date.parse(t)||0,
      dark:this.dark,size:40,selected:this.selected,save:id=>this.selected=id,details:p=>this.detail(p,server),reveal:r=>r.node?.scrollIntoView({block:'nearest'})});

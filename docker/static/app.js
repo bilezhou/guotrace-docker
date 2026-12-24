@@ -327,12 +327,12 @@ function versions(){
  const info=data.updates;
  if(!info)return;
  const repo='https://github.com/bilezhou/guotrace-docker/blob/main/';
- const state=info.failed?'上次检查失败，请检查主机能否访问 GitHub。':
+ const state=info.failed?'本次未查到版本，请稍后重试。查件不受影响。':
    info.available?'发现新版本 '+info.latest:info.checked?(info.current===info.latest?'已是最新版本':'当前版本高于远端版本'):'尚未检查';
  panel('Docker 版本更新','<div class="release"><small>当前版本 '+esc(info.current)+'</small>'+
   '<h3 role="status">'+esc(state)+'</h3>'+
   (info.checked?'<small>上次成功检查 '+esc(date(info.checked))+' · 远端 '+esc(info.latest)+'</small>':'')+
-  '<p>检查时，服务器会访问 GitHub 上的 Docker 版本文件，不发送账号、登录资料或包裹信息。不会自动安装或重启。</p>'+
+  '<p>版本文件暂时无法访问时，会改查 GitHub Releases。检查不发送账号或包裹信息，也不会自动安装或重启。</p>'+
   '<label class="check"><input type="checkbox" id="daily" '+(info.auto?'checked':'')+'> 每天自动检查一次</label>'+
   '<button class="primary" id="checkNow">立即检查</button>'+
   '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'NAS 可在主机开启定时安装，启动失败会尝试回滚。HA 连接器可用 HACS 单独更新。')+'</p>'+

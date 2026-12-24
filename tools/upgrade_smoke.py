@@ -55,7 +55,7 @@ def main():
         if new == number:
             raise u.UpdateError("Simulated failed post-deployment check")
     real = u.activate
-    with patch.object(u, "release", return_value=(number, asset)), patch.object(u.urllib.request, "urlopen", return_value=Stream()):
+    with patch.object(u, "release", return_value=(number, asset)), patch.object(u, "_open", return_value=Stream()):
         with patch.object(u, "activate", side_effect=fail_after_start):
             try:
                 u.update("once")

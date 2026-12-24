@@ -99,3 +99,55 @@ class TestUpdates(IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     await latest_version()
                 self.assertEqual(requests[-1],"/redirect")
+
+    async def test_public_release_fallback(self):
+        seen = []
+        good = dict(tag_name="v1.2.3", draft=False, prerelease=False,
+                    html_url="https://github.com/bilezhou/guotrace-docker/releases/tag/v1.2.3")
+        async def reply(request):
+            seen.append(request.path)
+            self.assertNotIn("Authorization", request.headers)
+            self.assertNotIn("Cookie", request.headers)
+            if request.path == "/primary":
+                response = web.Response(status=503)
+                response.set_cookie("bad", "never-forward")
+                return response
+            return web.json_response(data)
+        app = web.Application()
+        app.router.add_get("/{kind}", reply)
+        async with TestServer(app) as server:
+            with patch("updates.SOURCE", str(server.make_url("/primary"))), \
+                    patch("updates.RELEASE", str(server.make_url("/api"))):
+                data = good
+                self.assertEqual(await latest_version(), "1.2.3")
+                self.assertEqual(seen, ["/primary", "/api"])
+                for diff in [dict(draft=True), dict(prerelease=True), dict(tag_name="v1.2.3-rc"),
+                             dict(html_url="https://example.invalid"), dict(extra="x"*262144)]:
+                    data = {**good, **diff}
+                    with self.assertRaises(ValueError):
+                        await latest_version()
+        with patch("updates._json", side_effect=[TimeoutError, good]) as get:
+            self.assertEqual(await latest_version(), "1.2.3")
+            self.assertEqual(get.await_count, 2)
+
+    async def test_scheduled_failures_retry_then_back_off_across_restarts(self):
+        with patch("updates.time.time") as now, patch("updates.latest_version",
+                side_effect=[TimeoutError, TimeoutError, TimeoutError, VERSION]) as check:
+            now.return_value = 200000
+            u = Updates(self.directory)
+            await u.check(enabled=True)
+            for count in (1, 2):
+                u = Updates(self.directory)
+                now.return_value += 899
+                await u.check(scheduled=True)
+                self.assertEqual(check.await_count, count)
+                now.return_value += 1
+                await u.check(scheduled=True)
+            self.assertEqual(check.await_count, 3)
+            now.return_value += DAY - 1
+            await u.check(scheduled=True)
+            self.assertEqual(check.await_count, 3)
+            now.return_value += 1
+            self.assertFalse((await u.check(scheduled=True))["failed"])
+            self.assertEqual(check.await_count, 4)
+            self.assertEqual(Updates(self.directory).failures, 0)

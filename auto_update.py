@@ -1,6 +1,7 @@
 """Install a verified GuoTrace release on the Compose host. Python 3.9+, Linux."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -10,12 +11,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 REPO = "bilezhou/guotrace-docker"
 FEED = f"https://github.com/{REPO}/releases/latest/download/guotrace-release.json"
+API = f"https://api.github.com/repos/{REPO}/releases"
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead)
 MAX_IMAGE = 1024 * 1024 * 1024
 SERVICE = "guotrace"
 COMPOSE = ("docker", "compose")
@@ -55,22 +60,36 @@ def platform_arch():
     return arch.split("/")[1]
 
 
-def verify_host(response):
-    end = urlparse(response.geturl())
-    if end.scheme != "https" or end.hostname not in {
-            "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}:
+def verify_host(url):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.netloc not in {
+            "github.com", "api.github.com", "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"}:
         raise UpdateError("下载地址异常。")
 
 
-def release(arch):
-    with urllib.request.urlopen(FEED, timeout=30) as response:
-        verify_host(response)
-        raw = response.read(16385)
-        if len(raw) > 16384:
+class OfficialRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, url):
+        verify_host(url)
+        return super().redirect_request(req, fp, code, msg, headers, url)
+
+
+def _open(url, timeout, accept="application/json"):
+    verify_host(url)
+    request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "GuoTrace-NAS"})
+    return urllib.request.build_opener(OfficialRedirect).open(request, timeout=timeout)
+
+
+def _release(arch, *, api=False):
+    url, limit = (API + "/latest", 262144) if api else (FEED, 16384)
+    with _open(url, timeout=12) as response:
+        verify_host(response.geturl())
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
             raise UpdateError("版本清单过大。")
         meta = json.loads(raw)
     tag = meta["tag_name"]
-    if meta["draft"] or meta["prerelease"] or not tag.startswith("v"):
+    if meta["draft"] is not False or meta["prerelease"] is not False or not tag.startswith("v"):
         raise UpdateError("只接受正式版。")
     number = tag[1:]
     version(number)
@@ -81,16 +100,28 @@ def release(arch):
         raise UpdateError("正式版缺少当前架构的镜像。")
     asset = assets[0]
     if (asset["browser_download_url"] != url or asset["state"] != "uploaded"
-            or not 0 < asset["size"] <= MAX_IMAGE
+            or type(asset["size"]) is not int or not 0 < asset["size"] <= MAX_IMAGE
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")):
         raise UpdateError("镜像来源或 SHA-256 信息无效。")
+    if api and (type(asset.get("id")) is not int or asset["id"] <= 0
+                or asset.get("url") != API + "/assets/" + str(asset["id"])
+                or meta.get("html_url") != f"https://github.com/{REPO}/releases/tag/{tag}"):
+        raise UpdateError("备用清单与项目或镜像不符。")
     return number, asset
 
 
-def download(asset, dest):
+def release(arch):
+    try:
+        return _release(arch)
+    except NETWORK_ERRORS:
+        print("正式版清单暂时不可用，改查 GitHub Releases API。")
+        return _release(arch, api=True)
+
+
+def _transfer(asset, url, dest):
     checksum = hashlib.sha256()
-    with urllib.request.urlopen(asset["browser_download_url"], timeout=90) as stream:
-        verify_host(stream)
+    with _open(url, 90, "application/octet-stream") as stream:
+        verify_host(stream.geturl())
         with dest.open("xb") as output:
             while chunk := stream.read(1024 * 1024):
                 if output.tell() + len(chunk) > asset["size"]:
@@ -99,6 +130,21 @@ def download(asset, dest):
                 output.write(chunk)
     if dest.stat().st_size != asset["size"] or "sha256:" + checksum.hexdigest() != asset["digest"]:
         raise UpdateError("下载不完整或校验失败，原容器保持不变。")
+
+
+def download(asset, dest):
+    # The temporary directory belongs to this invocation. Never append a partial image.
+    if dest.exists():
+        raise UpdateError("镜像临时文件已存在。")
+    try:
+        _transfer(asset, asset["browser_download_url"], dest)
+    except NETWORK_ERRORS:
+        dest.unlink(missing_ok=True)
+        _, alternate = _release(platform_arch(), api=True)
+        if any(alternate[k] != asset[k] for k in ("name", "size", "digest", "browser_download_url")):
+            raise UpdateError("下载期间正式版已改变，本次未安装。")
+        print("下载暂时中断，改用 GitHub 官方备用地址重新下载。")
+        _transfer(asset, alternate["url"], dest)
 
 
 def project():
@@ -206,6 +252,18 @@ def schedule(enable):
     print("已写入每天 04:17 的检查任务，请确保 cron 正在运行。" if enable else "已移除本项目的 cron 任务。")
 
 
+def run_update(mode):
+    # Only retry transient transport failures. Validation and activation failures stop here.
+    delays = (300, 600) if mode == "scheduled" else ()
+    for delay in delays:
+        try:
+            return update(mode)
+        except NETWORK_ERRORS:
+            print(f"GitHub 暂时无法连接，{delay // 60} 分钟后重试。", flush=True)
+            time.sleep(delay)
+    update(mode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -223,7 +281,7 @@ def main():
         if mode in ("enable", "disable"):
             schedule(mode == "enable")
         else:
-            update(mode)
+            run_update(mode)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,19 @@
 | HAOS 应用 | Home Assistant 应用商店 | 在应用详情里管理更新 |
 | HA 只读连接器 | HACS 或手动更新 | 安装后按提示重启 HA，继续使用原令牌 |
 
-**如果已安装 0.4.0**　请从[新安装包](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)单独取出 `auto_update.py` 覆盖到原目录，运行 `python3 auto_update.py --once`。原定时任务不用重建。这样以后查询版本也无需 GitHub API 匿名配额。
+## 从 0.4.0 或 0.4.1 升级
+
+**容器和主机脚本分开更新。** 网页提醒随 Docker 镜像升级，NAS 自动安装的备用渠道需要新版主机脚本。即使网页已经显示 0.4.2，旧脚本也需要替换一次。
+
+1. 将[正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)解压到临时目录。备份原项目目录和数据卷，只将新版 `auto_update.py` 复制到原项目目录，保留原 `.env`、项目名和端口。不要重新初始化。
+2. 在原目录运行下面两条命令。第一条显示本机和远端版本，第二条只在有新版时切换容器。
+
+```sh
+python3 auto_update.py --check
+python3 auto_update.py --once
+```
+
+3. 打开「账号管理 → 版本更新 → 立即检查」，核对版本和上次成功时间。已有原版定时任务沿用原路径。首次启用见[开启定时更新](#开启定时更新)。
 
 ## 从旧仓库升级
 
@@ -48,6 +60,18 @@ crontab -l
 ```sh
 /usr/bin/python3 /volume1/docker/guotrace/auto_update.py --scheduled
 ```
+
+## GitHub 访问超时怎么办
+
+| 功能 | 首选 | 网络异常时 |
+| --- | --- | --- |
+| 网页提醒和 HA 更新实体 | GitHub 上的稳定版版本文件 | 等待约 3 秒后改查 GitHub Releases API，备用请求最多约 6 秒 |
+| NAS 选择正式版 | 正式版附件中的公开清单 | 从相同仓库的 GitHub Releases API 核对版本和镜像信息 |
+| NAS 下载镜像 | 正式版附件直链 | 核对附件信息后，从官方 API 重新下载完整镜像 |
+
+备用检查自动生效，无需配置 GitHub 令牌或第三方镜像站。GitHub API 匿名请求仍有配额限制。两个渠道都无法连接时，网页保留最近成功的版本和日期，每日检查会以约 15 分钟的间隔补试两次。手动检查一分钟内复用结果。网页提醒失败不表示主机任务停用。
+
+主机定时任务遇到网络错误会等 5 分钟再试，仍失败再等 10 分钟，下一轮按原计划运行。手动命令不做这两次等待。版本不一致、校验失败或服务启动失败不会触发网络重试。若备用下载也无法连接，请检查 NAS 能否访问 GitHub 及其附件域名。备用接口和直链可能使用同一附件服务器。
 
 ## 更新时会发生什么
 
