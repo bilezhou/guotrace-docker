@@ -1,6 +1,6 @@
 # 裹迹 · GuoTrace Docker
 
-[最新正式版](https://github.com/bilezhou/guotrace-docker/releases/latest)　·　[自动更新](UPDATING.md)　·　[HAOS 应用](docker/DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[更新日志](CHANGELOG.md)
+[最新正式版](https://github.com/bilezhou/guotrace-docker/releases/latest)　·　[版本对照](#版本对照)　·　[自动更新](UPDATING.md)　·　[HAOS 应用](docker/DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[更新日志](CHANGELOG.md)
 
 一个网页管理全家的快递。支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递。服务可独立运行，接入 Home Assistant 后还能用侧边栏地图和取件提醒。
 
@@ -18,6 +18,22 @@
 - **查看路线**　打开「物流地图」，点包裹定位，点「查看物流」看详情。城市之间的连线只表示扫描顺序和计划方向。
 - **整理包裹**　在详情中关注包裹，再点「只看关注」。手机上点搜索框旁的「筛选」切换账号、显示时间或查看隐藏件。完成件默认显示最近 14 天。
 - **自动提醒**　接入 HA 后可选择数量增加或单件物流变化，支持手机、小爱音箱、TTS、邮件和勿扰时段。
+
+## 版本对照
+
+**新安装推荐 Docker 版。** 已经在 HA 里配好卡片和自动化、暂时不想迁移的用户，可以继续用原集成。
+
+| 怎么选 | [Docker 版](https://github.com/bilezhou/guotrace-docker) | [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace) |
+| --- | --- | --- |
+| 适合谁 | 有 NAS、Linux 主机或 HAOS，想全家用手机查件 | 已经在 HA 里使用原实体、卡片和提醒 |
+| **优点** | 自带网页，HA Core 重启时仍可查件。支持补录取件码，按需接入地图和提醒 | 直接在 HA 里使用，不用另管容器。可沿用原自动化和每位 HA 用户的私人备注 |
+| **限制** | 需要常开服务，网页登录会占用额外内存。共用管理访问码的人能看全部账号 | 同步依赖 HA 和运行环境。平台登录或接口变化后可能失效，已停止维护 |
+| 账号与数据 | 在 Docker 管理账号。HA 用只读令牌，可只授权数量或包含包裹明细 | 在 HA 内添加账号，登录资料和配置由 HA 保存 |
+| 安装与更新 | [主机定时更新](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)或 HAOS 应用管理。[HACS 连接器](https://github.com/bilezhou/guotrace-docker#接入说明)单独更新 | 保留 [0.11.15 安装资料](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md)，不再发新版 |
+
+两个版本都依赖平台授权，登录可能到期。取件码和轨迹以平台实际返回为准。
+
+**准备切换？** 按[迁移清单](#从原集成迁移)重新添加账号、换卡片和选择自动化实体。原版的备注、隐藏和关注记录不会自动转移。
 
 ## 安装
 
@@ -202,8 +218,20 @@ card_height: 360
 
 </details>
 
-[版本对照](https://github.com/bilezhou/homeassistant-guotrace#版本对照) · [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md) · [来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE) · [地图数据许可](docker/static/atlas-license.txt)
+[原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md) · [来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE) · [地图数据许可](docker/static/atlas-license.txt)
 
 [问题反馈](https://github.com/bilezhou/guotrace-docker/issues/new/choose) · [隐私说明](SECURITY.md) · [开发与发布](CONTRIBUTING.md)
 
 本项目由AI自动维护
+
+## 支持项目
+
+<details>
+<summary>☕ 请我喝杯咖啡</summary>
+
+<p align="center">
+  <img src="assets/coffee.jpg" width="200" alt="微信自愿支持裹迹"><br>
+  <sub>如果裹迹帮你少跑了几趟驿站，欢迎请我喝杯咖啡。感谢支持！</sub>
+</p>
+
+</details>
