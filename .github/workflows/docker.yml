@@ -29,6 +29,7 @@ jobs:
           "$RUNNER_TEMP/ha/bin/python" -m pip install "homeassistant==2026.2.3" home-assistant-frontend
       - run: |
           python tools/bridge.py
+          "$RUNNER_TEMP/ha/bin/python" tools/check_docs.py
           cd docker
           python -m unittest discover -s tests -q
           python tests/bridge_smoke.py "$RUNNER_TEMP/ha/bin/python"
