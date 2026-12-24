@@ -359,8 +359,9 @@ function renderAccounts(){
  for(const a of data.accounts){
   const card=document.createElement('article');card.className='account';
   const busy=data.busy.includes(a.id);
+  const source=a.site==='jd'&&a.method==='cookie'?(a.jd_site==='desktop'?' · 电脑网页':a.jd_site==='mobile'?' · 手机网页':''):'';
   card.innerHTML='<div class="line"><span class="site '+a.site+'">'+sites[a.site]+'</span><span class="badge '+(a.state!=='ok'?'other':'')+'">'+(busy?'同步中':!a.enabled?'已暂停':states[a.state])+'</span></div>'+
-   '<h2>'+esc(a.name)+'</h2><small>'+methods[a.method]+' · '+a.rows.length+' 条记录</small><p>上次成功　'+(date(a.last)||'暂无')+
+   '<h2>'+esc(a.name)+'</h2><small>'+methods[a.method]+source+' · '+a.rows.length+' 条记录</small><p>上次成功　'+(date(a.last)||'暂无')+
    '<br>凭据更新　'+(date(a.changed)||'暂无变化')+'</p><p class="warn">'+esc(a.message)+'</p>'+
    '<div class="btns"><button data-do="sync">同步</button><button data-do="login">重新登录</button><button data-do="edit">设置</button></div>';
   card.querySelector('[data-do=sync]').onclick=e=>run(()=>sync(a.id),e.currentTarget);
@@ -386,9 +387,13 @@ function add(a,draft){
   function use(k){
    for(const btn of $('#modes').children)btn.classList.toggle('active',btn.dataset.mode===k);
    const tips={jd:'请用京东 App 扫码，进入国内站「我的订单」。',pdd:'在拼多多订单页选择官网提供的授权入口。仅支持扫码或点击确认。',taobao:'使用手机淘宝扫码确认，授权后保存。',cainiao:'菜鸟包裹通过淘宝物流页授权，请用对应淘宝账号。',xiaomi:'用小米账号扫码授权小米快递。'};
-   const keys={jd:'京东国内站订单页完整 Cookie，含 pin 和 thor，或 pt_pin 和 pt_key。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
+   const keys={jd:'请使用京东国内站「我的订单」列表页。电脑网页需要 pin 和 thor，手机网页需要 pt_pin 和 pt_key。请勿混用两个账号。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
    const urls={jd:'https://order.jd.com/center/list.action',pdd:'https://mobile.yangkeduo.com/orders.html',taobao:'https://h5.m.taobao.com/mlapp/olist.html',cainiao:'https://h5.m.taobao.com/mlapp/olist.html',xiaomi:'https://account.xiaomi.com/'};
-   $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p><a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a><label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
+   const cookieHelp=key==='jd'?
+    '<label>Cookie 来源<select id="jdSource"><option value="auto">自动识别（两种都有时优先电脑）</option><option value="desktop">电脑网页</option><option value="mobile">手机网页</option></select></label>'+
+    '<div class="btns"><a href="'+urls.jd+'" target="_blank" rel="noreferrer">电脑订单页 ↗</a><a href="https://trade.m.jd.com/order/orderlist_jdm.shtml" target="_blank" rel="noreferrer">手机订单页 ↗</a></div>':
+    '<a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a>';
+   $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p>'+cookieHelp+'<label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
     k==='sms'?'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>':
     '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
     (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码'})[k]+'</button>';
@@ -403,7 +408,9 @@ function add(a,draft){
     try{
      if(k==='cookie'){
       if(!$('#cookie').value.trim())throw Error('请填写 Cookie');
-      await api('import',{...args,text:$('#cookie').value});modal.close();toast('已验证并同步');await update();return
+      if(key==='jd')args.jd_source=$('#jdSource').value;
+      const result=await api('import',{...args,text:$('#cookie').value});
+      modal.close();toast('已保存，读取到 '+result.count+' 条记录。'+(result.message||''));await update();return
      }
      const gen=flowGeneration;
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});

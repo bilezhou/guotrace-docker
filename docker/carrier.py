@@ -4,13 +4,13 @@ import hashlib
 import re
 from pathlib import Path
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError, CainiaoTokenError,
                         CainiaoConnectionError, CainiaoError, parse_cookie_header)
 from engine.providers import create_provider_client, JdInternationalRedirect
-from engine.web_login import import_session, manual_cookie
+from engine.web_login import SessionImportError, import_session, manual_cookie
 from engine.models import DetailRotation
 from pickup import reconcile
 from workspace import Notice
@@ -20,10 +20,21 @@ def http():
     return ClientSession(cookie_jar=DummyCookieJar(), timeout=ClientTimeout(total=26))
 
 
-def manual(site, text):
+def manual(site, text, *, jd_source="auto"):
     if site == 'xiaomi':
         return {'cookie': manual_cookie(text)}
-    if site in ('taobao', 'cainiao', 'jd', 'pdd'):
+    if site == 'jd':
+        try:
+            return import_session(site, text, jd_source=jd_source)
+        except SessionImportError as exc:
+            messages = {
+                'web_mixed_accounts': '京东登录字段冲突，请使用同一个账号、同一个订单页的一次请求。',
+                'web_wrong_site': '请使用京东国内站「我的订单」列表页，不能使用其他站点的请求。',
+                'web_jd_source': 'Cookie 来源与所选入口不匹配，请核对电脑或手机网页，并使用国内订单列表页。',
+                'web_jd_incomplete': '京东 Cookie 缺少所选入口的登录字段。电脑网页需要 pin 和 thor，手机网页需要 pt_pin 和 pt_key。',
+            }
+            raise Notice(messages.get(exc.code, '未识别到京东 Cookie，请核对订单列表页请求头中的 Cookie 值。')) from None
+    if site in ('taobao', 'cainiao', 'pdd'):
         return import_session(site, text)
     raise Notice("请选择该平台支持的登录方式。")
 
@@ -92,6 +103,8 @@ def serialize(snapshot, entry):
 def fingerprint(site, credentials):
     # Only stable, account-specific identifiers can bind a new login to an old account.
     c = parse_cookie_header(credentials.get('cookie', ''))
+    if site == 'jd' and c.get('pt_pin') and c.get('pin') and unquote(c['pt_pin']) != unquote(c['pin']):
+        raise Notice('京东登录字段属于不同账号，已停止读取，请在原账号重新登录。')
     value = {'cainiao': c.get('unb'), 'taobao': c.get('unb'),
              'pdd': c.get('pdd_user_id') or c.get('pdduid'),
              'jd': c.get('pt_pin') or c.get('pin'), 'xiaomi': credentials.get('user_id') or c.get('cUserId'),
@@ -101,7 +114,6 @@ def fingerprint(site, credentials):
         value = 'legacy:' + c['lgc'] + ':' + c['tracknick']
     if not value:
         raise Notice('未取得可核对的账号标识，请确认登录的是本人订单页，或换用完整 Cookie。')
-    from urllib.parse import unquote
     return hashlib.sha256((site + ':' + unquote(value)).encode()).hexdigest()
 
 
@@ -168,6 +180,17 @@ async def read_account(account):
         if snapshot.jd_order_state in ('verification', 'security_check'):
             raise CainiaoVerificationRequired()
         issue = getattr(client, 'sync_issue', '') if site in ('taobao', 'cainiao') else ''
+        if site == 'jd' and not snapshot.parcels:
+            if snapshot.jd_order_state == 'no_waybill' and any(r.get('tracking_number') for r in account.get('rows', ())):
+                raise Notice('京东订单暂未提供可识别的运单号，已保留上次记录。请在国内订单详情中核对发货进度。')
+            messages = {
+                'list_incomplete': '京东订单页未加载完整，暂时无法确认数量。请在官网核对「全部订单」，无需反复登录。',
+                'mobile_no_waybill': '京东手机网页通过了账号检查，但没读到运单。请核对手机网页的订单，或使用同账号的电脑网页入口。',
+                'renderer_unavailable': '京东网页需要动态加载，当前浏览器组件不可用。请检查裹迹 Docker 或 HAOS 应用版本。',
+                'page_unreadable': '京东网页未显示可识别的订单列表。请核对国内订单页，稍后再同步。',
+            }
+            if snapshot.jd_order_state in messages:
+                raise Notice(messages[snapshot.jd_order_state])
         if snapshot.partial and not (snapshot.parcels or snapshot.untracked_orders or snapshot.order_summary):
             if issue == 'limited':
                 raise CainiaoRateLimitError()
@@ -226,6 +249,10 @@ async def read_account(account):
                     hidden.add(row['parcel_id'])
                     pending.discard(digest)
             result.update(import_hidden=sorted(pending), hidden=sorted(hidden))
+        if site == 'jd':
+            result['jd_site'] = client.site
+            if snapshot.order_summary.get('unresolved') and rows:
+                result['message'] = '京东部分订单信息不完整，只显示本次能确认的包裹和待发货商品。'
         if site == 'jd' and not rows:
             if snapshot.jd_order_state == 'empty':
                 result['message'] = '京东国内订单页显示暂无订单。'

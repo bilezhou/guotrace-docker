@@ -2177,7 +2177,11 @@ class WebOrderClient(BaseProvider):
             return None
         parcels: dict[str, Parcel] = {}
         untracked = []
-        completed = unresolved = 0
+        completed = 0
+        skipped = result.get("skipped_cards", 0)
+        if type(skipped) is not int or not 0 <= skipped <= 40:
+            skipped = 0
+        unresolved = skipped
         for row in rows:
             status = _first(row, ("status",))
             terminal = status in {"已完成", "已签收", "已收货", "交易成功", "已评价", "待评价"}
@@ -2222,7 +2226,7 @@ class WebOrderClient(BaseProvider):
             warning=(f"京东有 {unresolved} 笔订单未显示运单号，暂未计入包裹。" if unresolved else ""),
         )
         snapshot.order_summary = {
-            "visible": len(rows), "completed": completed,
+            "visible": len(rows) + skipped, "completed": completed,
             "without_tracking": len(untracked), "unresolved": unresolved,
         }
         snapshot.untracked_orders = untracked

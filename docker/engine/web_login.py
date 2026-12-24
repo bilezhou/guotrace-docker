@@ -214,7 +214,41 @@ def import_jd_hk_pair(main: str, value: str) -> dict[str, str | bool]:
     return result
 
 
-def import_session(platform: str, value: str) -> dict[str, str]:
+def _jd_session(headers, cookies, source):
+    """Select exactly one domestic session. Never try both or forward pasted URLs."""
+    if source not in ("auto", "desktop", "mobile"):
+        raise SessionImportError("web_jd_source")
+    host = headers.get("origin_host")
+    known = {"order.jd.com": "desktop", "trade.m.jd.com": "mobile", "o.m.jd.com": "mobile"}
+    if host:
+        if host not in known or source not in ("auto", known[host]):
+            raise SessionImportError("web_jd_source")
+        source = known[host]
+
+    seen = {}
+    for part in headers["cookie"].split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name in ("pt_key", "pt_pin", "thor", "pin"):
+            if name in seen and seen[name] != value.strip():
+                raise SessionImportError("web_mixed_accounts")
+            seen[name] = value.strip()
+    if cookies.get("pin") and cookies.get("pt_pin") and unquote(cookies["pin"]) != unquote(cookies["pt_pin"]):
+        raise SessionImportError("web_mixed_accounts")
+    desktop = cookies.get("thor") and cookies.get("pin")
+    mobile = cookies.get("pt_key") and cookies.get("pt_pin")
+    if source == "auto":
+        source = "desktop" if desktop else "mobile"
+    if source == "desktop" and desktop:
+        # Keep the desktop request context, excluding any stale mobile session.
+        return {CONF_COOKIE: format_cookie_header({
+            k: v for k, v in cookies.items() if k not in ("pt_key", "pt_pin")
+        })}
+    if source == "mobile" and mobile:
+        return {CONF_COOKIE: format_cookie_header({k: cookies[k] for k in ("pt_key", "pt_pin")})}
+    raise SessionImportError("web_jd_incomplete")
+
+
+def import_session(platform: str, value: str, *, jd_source: str = "auto") -> dict[str, str]:
     if platform not in _DOMAINS:
         raise SessionImportError("web_wrong_site")
     headers = _request_fields(platform, value)
@@ -230,25 +264,7 @@ def import_session(platform: str, value: str) -> dict[str, str]:
             raise SessionImportError("web_taobao_incomplete")
         return {CONF_COOKIE: raw_cookie}
     if platform == PLATFORM_JD:
-        if headers.get("origin_host") == "details.jd.com":
-            # A details-only session must not be sent to the order-list host.
-            raise SessionImportError("jd_hk_pair")
-        if all(cookies.get(k) for k in ("pt_key", "pt_pin", "thor", "pin")):
-            if unquote(cookies["pin"]) != unquote(cookies["pt_pin"]):
-                raise SessionImportError("web_mixed_accounts")
-            # A desktop request may also carry old mobile cookies. Keep the
-            # desktop session only when the validated request identifies it.
-            if headers.get("origin_host") == "order.jd.com":
-                return {CONF_COOKIE: format_cookie_header({
-                    k: v for k, v in cookies.items() if k not in ("pt_key", "pt_pin")
-                })}
-        for pair in (("pt_key", "pt_pin"), ("thor", "pin")):
-            if all(cookies.get(name) for name in pair):
-                # A desktop JD session is the complete order-page Cookie.
-                # Do not replay any other headers, URL, options, or request body.
-                if pair[0] == "thor":
-                    return {CONF_COOKIE: raw_cookie}
-                return {CONF_COOKIE: format_cookie_header({name: cookies[name] for name in pair})}
+        return _jd_session(headers, cookies, jd_source)
     elif platform == PLATFORM_PDD:
         token = cookies.get("PDDAccessToken") or headers.get("accesstoken")
         if token and not re.search(r"[\s;]", token):

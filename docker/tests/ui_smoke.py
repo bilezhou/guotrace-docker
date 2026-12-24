@@ -5,6 +5,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
+from engine.jd_render import _CARDS
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
 from server import Manager, build
 from carrier import serialize
@@ -99,7 +100,32 @@ async def check():
                 m.updates.attempt = m.updates.checked = 0
                 await page.reload()
                 await page.wait_for_selector('.empty')
+            # A local fixture, with no navigation or requests to the provider.
+            fixture = await browser.new_page()
+            await fixture.set_content('<article class="order-item">加载中</article>'
+                '<article class="order-item"><span class="order-status">已发货</span>'
+                '<div class="logistics">京东物流 运单号：TEST123456</div></article>'
+                '<article class="order-item"><div class="logistics">运输中 快递单号：TEST765432</div></article>')
+            cards = await fixture.evaluate("location => " + _CARDS, {
+                "protocol": "https:", "hostname": "order.jd.com", "href": "https://order.jd.com/center/list.action"
+            })
+            await fixture.close()
+            assert cards["rows"][2]["status"] == "运输中" and cards["rows"][2]["codes"] == ["TEST765432"]
+            assert cards["rows"][0]["status"] == "" and cards["rows"][1]["codes"] == ["TEST123456"]
             await page.click('#add')
+            await page.select_option('#site','jd')
+            await page.click('[data-mode=cookie]')
+            await expect(page.locator('#jdSource')).to_have_value('auto')
+            await expect(page.locator('#method a')).to_have_count(2)
+            await page.set_viewport_size({'width':360,'height':760})
+            await page.select_option('#jdSource','mobile')
+            await page.fill('#cookie','pin=sample; thor=TEST_ONLY')
+            await page.click('#start')
+            await expect(page.locator('#toast')).to_contain_text('所选入口')
+            assert not m.accounts and await page.locator('#cookie').is_visible()
+            assert await page.evaluate('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth+1')
+            await page.set_viewport_size({'width':1280,'height':850})
+            await page.click('[data-mode=web]')
             for platform in ['jd','pdd','cainiao','fengchao','xiaomi','taobao']:
                 await page.select_option('#site',platform)
                 assert await page.is_visible('#start')

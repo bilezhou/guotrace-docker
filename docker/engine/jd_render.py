@@ -46,12 +46,13 @@ _CARDS = r"""(() => {
         const codes = [...new Set(Array.from(logistics.matchAll(/(?:物流单号|运单号码?|快递单号|运单编号|配送单号|货运单号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
         const carrier = ["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>logistics.includes(v))||"";
         const eta = logistics.match(/预计(?:于|在)?\s*(?:今天|今日|明天|明日|后天|\d{1,2}月\d{1,2}日)\s*(?:(?:上午|下午|晚上)?\s*\d{1,2}(?::\d{2}|点|时)前?)?\s*(?:送达|到达|送到)/);
+        const event = codes.length===1 ? hints.find(s=>logistics.includes(s)) || "" : "";
         return {i, title, image:pic.startsWith("https://")?pic.slice(0,1000):"",
                 estimatedDeliveryDesc: codes.length===1 && eta ? eta[0] : "",
-                status, date:get("orderTime",".order-time,.order_time,.dealtime").slice(0,30), codes,
+                status:status || event, date:get("orderTime",".order-time,.order_time,.dealtime").slice(0,30), codes,
                 carrier:codes.length===1?carrier:"",
                 pickupCode:new Set(codes).size===1 && ticket && !/验证码|已失效|已作废/.test(logistics) ? ticket[1] : "",
-                event:codes.length===1 ? hints.find(s=>logistics.includes(s)) || "" : ""};
+                event};
     });
     return {state:"orders", site, rows};
 })()"""
@@ -180,8 +181,14 @@ def read_orders(page, limit):
             last = None
             continue
         if view.get("state") == "orders" and not all(r.get("status") for r in view["rows"]):
-            last = None
-            continue
+            # Allow lazy cards to load. One incomplete card must not discard
+            # the others. Keep the original DOM indices for their detail links.
+            usable = [row for row in view["rows"] if row.get("status")]
+            if attempt < 5 or not usable:
+                incomplete = True
+                last = None
+                continue
+            view = dict(view, rows=usable, skipped_cards=len(view["rows"]) - len(usable))
         if view == last:
             # The empty placeholder can precede the asynchronous card list.
             if view.get("state") != "empty" or attempt >= 5:

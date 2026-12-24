@@ -47,6 +47,10 @@ https://github.com/bilezhou/guotrace-docker
 
 请先对比同一账号。HA 已完成件默认只看近 14 天。要查看更早记录，可在网页「账号管理 → 接入 HA」调整范围。要查单件路线，请点「查看物流 → 更新轨迹」。[地图和历史记录排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
 
+### 京东网页 Cookie 获取不到包裹
+
+0.4.5 起可从原账号「重新登录 → Cookie」中选择电脑或手机网页。请先确认应用版本和[京东订单页来源](https://github.com/bilezhou/guotrace-docker#京东网页-cookie)。读取订单由应用负责，只更新 HACS 连接器不会改变读取方式。
+
 ### 京东扫码后保存失败
 
 如果已显示「已收到京东登录授权」，点「保存并同步」后却出现「登录工作区已结束」，请看网页底部版本号。

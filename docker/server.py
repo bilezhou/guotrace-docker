@@ -64,7 +64,7 @@ class WebSession:
 
 def visible(account):
     result = {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message',
-                                       'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
+                                       'method', 'jd_site', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
     result['rows'] = list(display_rows(account))
     return result
 
@@ -129,7 +129,7 @@ class Manager:
                 if not aid and len(self.accounts) >= 30:
                     raise Notice('当前已达到 30 个账号上限。')
                 if action == 'import':
-                    creds = manual(site, str(data.get('text', '')))
+                    creds = manual(site, str(data.get('text', '')), jd_source=data.get('jd_source', 'auto'))
                     return await self.bind(site, name, aid, creds, 'cookie')
                 method = data.get('method')
                 if method == 'web' and self.jobs:
