@@ -35,7 +35,7 @@
       "already_configured": "该服务器已添加。",
       "reauth_successful": "已重新连接。",
       "reconfigure_successful": "配置已更新。",
-      "unique_id_mismatch": "这不是原来连接的 Docker 实例。"
+      "unique_id_mismatch": "当前地址连接到了另一个裹迹 Docker 实例。若已更换 HAOS 应用，请保留原条目，在「设备与服务 → 添加集成」中新增「裹迹 Docker」。若仅更新连接器，请核对原服务地址。"
     }
   }
 }

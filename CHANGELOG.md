@@ -4,6 +4,7 @@
 
 - **京东网页登录**　[反馈 #4](https://github.com/bilezhou/guotrace-docker/issues/4) · 导入 Cookie 时可以指定电脑网页或手机网页。自动识别遇到同账号两套完整字段时优先电脑网页，账号管理会显示本次使用的入口。字段不完整或账号冲突时提示检查输入。
 - **订单识别和缓存**　京东部分卡片缺少状态时继续读取其余可确认的订单。有未能确认运单的已发货订单且本次没有读到任何运单时，保留上次已读到的包裹。官网明确返回空列表时仍正常更新。
+- **HAOS 迁移**　更正[换仓库步骤](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。新应用需新增连接器条目，误用「重新配置」时会提示正确入口。只更新 HACS 连接器时保留原条目。
 - **升级后**　已有账号能正常同步就不必重登。遇到问题请先看[京东网页排查步骤](https://github.com/bilezhou/guotrace-docker#京东网页-cookie)。本次无需更换 HA 只读令牌。
 
 ## Docker 版 0.4.4 · 2026-12-24

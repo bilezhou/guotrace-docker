@@ -7,7 +7,8 @@
 | 我想做什么 | 从哪开始 |
 | --- | --- |
 | 在 NAS 或 Linux 主机上查件 | [下载正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，按[首次安装](#安装)启动 |
-| 从原仓库的 Docker 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
+| 从旧 HAOS 应用换到新仓库 | [保留旧应用，给新实例新增 HA 条目](UPDATING.md#haos-应用) |
+| 从原仓库的 Compose 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
 | 已经有裹迹 Docker，给 HA 装连接器 | [添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，然后[配置只读令牌](#接入说明) |
 
 ![独立网页版示例，一个虚构账号下有待取、派送中和运输中的包裹各一件](guide/parcels.png)
@@ -182,7 +183,7 @@ card_height: 360
 
 ### 完整单号和历史范围
 
-从 **0.4.3** 起，先更新 Docker 服务或 HAOS 应用，再更新 HA 连接器并重启 HA。只升级、不更改权限和天数时，原令牌继续可用。
+从 **0.4.3** 起，先更新 Docker 服务或 HAOS 应用，再更新 HA 连接器并重启 HA。同一实例原地升级且授权不变时，原令牌继续可用。若[换装了新仓库的 HAOS 应用](UPDATING.md#haos-应用)，请在新应用设置权限并新增 HA 条目。下方「重新配置」仅适用于同一实例。
 
 1. 打开 Docker 网页的 **账号管理 → 接入 HA**。需要单号时，勾选包裹明细和「额外允许完整运单号」。只想改天数时，保持原来的权限。
 2. 在「HA 已完成包裹范围」选择仅未完成、近 3 / 7 / 14 / 30 天或全部时间。点「重新生成」，复制新令牌。**旧令牌立即失效**，使用它的其他 HA 实例也要更新。

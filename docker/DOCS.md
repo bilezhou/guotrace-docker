@@ -6,7 +6,7 @@
 
 已有 NAS 或正在用 Compose？继续用[原来的安装方式](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#安装)即可。两处数据彼此独立，不会自动迁移。请避免在两处同时同步同一账号。
 
-> **已经从原仓库安装了应用？** 先备份，保留原实例。新仓库的应用会使用独立数据目录，直接重装不会带回原账号。不要并行同步同一账号。详细说明见[升级指南](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。
+> **已经从原仓库安装了应用？** 先备份，保留原实例。新仓库的应用会使用独立数据目录，直接重装不会带回原账号。先停止旧应用，给新应用**新增「裹迹 Docker」条目**。请勿在旧条目里重新配置新实例。详细说明见[升级指南](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。
 
 ## 1. 添加应用仓库
 
@@ -67,4 +67,6 @@ https://github.com/bilezhou/guotrace-docker
 
 ## 升级
 
-先在 HA 的「设置 → 系统 → 备份」创建包含裹迹应用数据的备份，再在应用商店刷新仓库、查看更新并确认安装。更新后检查应用日志、网页底部版本号和最近同步时间。不要卸载再重装。若已接入 HA，请按[连接器升级步骤](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#升级)单独更新连接器。
+**换仓库安装新应用**　请按[迁移清单](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)切换实例。完成新实体、卡片和自动化核对后再清理旧应用。
+
+**原地更新**　先在 HA 的「设置 → 系统 → 备份」创建包含裹迹应用数据的备份，再在应用商店刷新仓库、查看更新并确认安装。更新后检查应用日志、网页底部版本号和最近同步时间。不要卸载再重装。若已接入 HA，请按[连接器升级步骤](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#升级)单独更新连接器。

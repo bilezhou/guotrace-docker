@@ -35,7 +35,7 @@
       "already_configured": "Already connected",
       "reauth_successful": "Reconnected",
       "reconfigure_successful": "Updated",
-      "unique_id_mismatch": "Different Docker instance"
+      "unique_id_mismatch": "This is a different GuoTrace Docker instance. If you switched HAOS apps, keep the original entry and use Devices & services → Add integration → GuoTrace Docker. If you only updated the connector, check the original server address."
     }
   }
 }
