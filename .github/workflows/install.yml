@@ -28,7 +28,21 @@ jobs:
           python3 auto_update.py --install
           cid=$(docker compose ps -q guotrace)
           test -n "$cid"
+          # Restore a known previous public image in this empty CI project.
+          arch=$(docker version --format '{{.Server.Arch}}')
+          old="https://github.com/bilezhou/guotrace-docker/releases/download/v0.4.0"
+          curl -fsSL --retry 3 "$old/SHA256SUMS" -o previous-sums
+          curl -fsSL --retry 3 "$old/guotrace-$arch.tar.gz" -o "guotrace-$arch.tar.gz"
+          grep " guotrace-$arch.tar.gz$" previous-sums | sha256sum -c -
+          docker image load -i "guotrace-$arch.tar.gz"
+          docker tag "guotrace-release:0.4.0-$arch" "$(docker compose config --images guotrace)"
+          docker compose up -d --no-build --pull never --force-recreate --wait guotrace
+          fingerprint=$(docker compose exec -T guotrace sha256sum /data/local.crt)
+          docker compose exec -T guotrace python -c 'import updates; assert updates.VERSION == "0.4.0"'
+          python3 auto_update.py --scheduled
+          test "$(docker compose exec -T guotrace sha256sum /data/local.crt)" = "$fingerprint"
+          cid=$(docker compose ps -q guotrace)
           python3 auto_update.py --scheduled
           test "$(docker compose ps -q guotrace)" = "$cid"
-          docker compose exec -T guotrace python -c 'import asyncio, updates; assert updates.VERSION == asyncio.run(updates.latest_version())'
-          echo "Public install, scheduled check and stable version verified."
+          docker compose exec -T guotrace python -c 'import asyncio, updates; assert updates.VERSION != "0.4.0" and updates.VERSION == asyncio.run(updates.latest_version())'
+          echo "Public install, upgrade from 0.4.0, volume, repeat check and stable version verified."

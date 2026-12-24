@@ -122,7 +122,8 @@ jobs:
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft==false and .prerelease==false)][0].tag_name // "v0.0.0"')
           [[ "$(printf '%s\n' "$previous" "v$version" | sort -V | tail -1)" == "v$version" ]]
           git archive --format zip --prefix guotrace-docker/ --output assets/guotrace-docker.zip HEAD
-          (cd assets && sha256sum guotrace-{amd64,arm64}.tar.gz guotrace-docker.zip ha-bridge.zip > SHA256SUMS)
+          python3 tools/release_feed.py assets "$version"
+          (cd assets && sha256sum guotrace-{amd64,arm64}.tar.gz guotrace-docker.zip ha-bridge.zip guotrace-release.json > SHA256SUMS)
           python3 tools/release_notes.py "$version" > "$RUNNER_TEMP/notes.md"
           gh release create "v$version" assets/* --target "$GITHUB_SHA" --title "裹迹 Docker v$version" --notes-file "$RUNNER_TEMP/notes.md" --latest
           git push origin HEAD:refs/heads/stable

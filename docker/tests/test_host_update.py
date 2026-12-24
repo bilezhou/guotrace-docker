@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import auto_update as u
+from tools.release_feed import catalog
 
 
 class Payload(io.BytesIO):
@@ -40,6 +41,19 @@ class HostUpdateTests(TestCase):
             with patch.object(u.urllib.request, "urlopen", return_value=Payload(json.dumps({**self.meta, **diff}).encode())):
                 with self.assertRaises(u.UpdateError):
                     u.release("arm64")
+
+    def test_published_catalog_needs_no_api_or_token(self):
+        for arch in ("amd64", "arm64"):
+            (self.root / f"guotrace-{arch}.tar.gz").write_bytes(arch.encode())
+        data = json.dumps(catalog(self.root,"0.4.1")).encode()
+        for arch in ("amd64", "arm64"):
+            with patch.object(u.urllib.request, "urlopen", return_value=Payload(data)) as fetch:
+                number, asset = u.release(arch)
+                fetch.assert_called_once_with("https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-release.json", timeout=30)
+                self.assertEqual(number, "0.4.1")
+                self.assertEqual(asset["digest"], "sha256:" + hashlib.sha256(arch.encode()).hexdigest())
+        with patch.object(u.urllib.request, "urlopen", return_value=Payload(data + b" "*16384)), self.assertRaises(u.UpdateError):
+            u.release("amd64")
 
     def test_bad_or_truncated_image_rejected_before_load(self):
         for data in [b"xxxx", b"te", b"extra"]:

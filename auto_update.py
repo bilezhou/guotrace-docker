@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 REPO = "bilezhou/guotrace-docker"
-API = "https://api.github.com/repos/" + REPO + "/releases/latest"
+FEED = f"https://github.com/{REPO}/releases/latest/download/guotrace-release.json"
 MAX_IMAGE = 1024 * 1024 * 1024
 SERVICE = "guotrace"
 COMPOSE = ("docker", "compose")
@@ -55,10 +55,20 @@ def platform_arch():
     return arch.split("/")[1]
 
 
+def verify_host(response):
+    end = urlparse(response.geturl())
+    if end.scheme != "https" or end.hostname not in {
+            "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}:
+        raise UpdateError("下载地址异常。")
+
+
 def release(arch):
-    request = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        meta = json.loads(response.read(1024 * 1024))
+    with urllib.request.urlopen(FEED, timeout=30) as response:
+        verify_host(response)
+        raw = response.read(16385)
+        if len(raw) > 16384:
+            raise UpdateError("版本清单过大。")
+        meta = json.loads(raw)
     tag = meta["tag_name"]
     if meta["draft"] or meta["prerelease"] or not tag.startswith("v"):
         raise UpdateError("只接受正式版。")
@@ -80,10 +90,7 @@ def release(arch):
 def download(asset, dest):
     checksum = hashlib.sha256()
     with urllib.request.urlopen(asset["browser_download_url"], timeout=90) as stream:
-        end = urlparse(stream.geturl())
-        if end.scheme != "https" or end.hostname not in {
-                "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}:
-            raise UpdateError("镜像下载地址异常。")
+        verify_host(stream)
         with dest.open("xb") as output:
             while chunk := stream.read(1024 * 1024):
                 if output.tell() + len(chunk) > asset["size"]:
