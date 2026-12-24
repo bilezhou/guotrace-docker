@@ -1,0 +1,34 @@
+name: Verify public install
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - name: Install from the public ZIP and run a scheduled check
+        env:
+          COMPOSE_PROJECT_NAME: guotrace-ci-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/bilezhou/guotrace-docker/releases/latest/download"
+          curl -fsSL --retry 3 "$base/guotrace-docker.zip" -o guotrace-docker.zip
+          curl -fsSL --retry 3 "$base/SHA256SUMS" -o SHA256SUMS
+          grep ' guotrace-docker.zip$' SHA256SUMS | sha256sum -c -
+          unzip -q guotrace-docker.zip
+          cd guotrace-docker
+          python3 setup_local.py >/dev/null
+          trap 'docker compose down -v' EXIT
+          python3 auto_update.py --install
+          cid=$(docker compose ps -q guotrace)
+          test -n "$cid"
+          python3 auto_update.py --scheduled
+          test "$(docker compose ps -q guotrace)" = "$cid"
+          docker compose exec -T guotrace python -c 'import asyncio, updates; assert updates.VERSION == asyncio.run(updates.latest_version())'
+          echo "Public install, scheduled check and stable version verified."

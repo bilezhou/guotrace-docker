@@ -1,8 +1,14 @@
-# 裹迹 · Docker 独立版 0.3.3
+# 裹迹 · GuoTrace Docker
 
-把多个账号的快递集中到一个局域网页面。手机和电脑都能查件，单个容器即可运行。有 Home Assistant（HA）的用户还可以接入侧边栏地图和到站提醒。
+[最新正式版](https://github.com/bilezhou/guotrace-docker/releases/latest)　·　[自动更新](UPDATING.md)　·　[HAOS 应用](docker/DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[更新日志](CHANGELOG.md)
 
-[**下载 ZIP**](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip)　·　[首次安装](#安装)　·　[HAOS 应用（实验）](DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[检查更新](#检查更新)　·　[更新日志](CHANGELOG.md)
+一个网页管理全家的快递。支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递。服务可独立运行，接入 Home Assistant 后还能用侧边栏地图和取件提醒。
+
+| 我想做什么 | 从哪开始 |
+| --- | --- |
+| 在 NAS 或 Linux 主机上查件 | [下载正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，按[首次安装](#安装)启动 |
+| 从原仓库的 Docker 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
+| 已经有裹迹 Docker，给 HA 装连接器 | [添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，然后[配置只读令牌](#接入说明) |
 
 ![独立网页版示例，一个虚构账号下有待取、派送中和运输中的包裹各一件](guide/parcels.png)
 
@@ -15,24 +21,24 @@
 
 ## 安装
 
-> 已经部署过？直接看 [升级步骤](automation.md#升级)。从旧 HA 集成切换请看 [迁移清单](#从原集成迁移)。
+> 已经部署过？直接看 [升级步骤](UPDATING.md)。从旧 HA 集成切换请看 [迁移清单](#从原集成迁移)。
 
-下面是 NAS 和常开主机的 Compose 安装步骤。在 HAOS 上直接运行时，请改用 [HAOS 应用教程](DOCS.md)。两种方式任选一种即可。
+下面是 NAS 和常开主机的 Compose 安装步骤。在 HAOS 上直接运行时，请改用 [HAOS 应用教程](docker/DOCS.md)。两种方式任选一种即可。
 
 ### 1. 启动容器
 
-准备装有 **Python 3 和 Docker Compose v2** 的 NAS 或常开主机。首次构建会下载 Chromium，打开网页登录窗口会占用额外内存。容器默认内存上限为 1280 MiB。
+准备 Linux amd64 或 arm64 主机、Python 3.9+ 和 Docker Compose v2。预构建镜像带 Chromium，默认内存上限 1280 MiB。只在可信局域网使用。
 
-[下载并解压 ZIP](https://github.com/bilezhou/homeassistant-guotrace/archive/refs/heads/docker.zip)，在终端进入包含 `compose.yaml` 的目录。把下面的 `192.168.1.20` 换成你的 NAS 局域网 IPv4 地址。省略地址时只有本机能访问。
+[下载并解压正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，在终端进入包含 `compose.yaml` 的目录。把 `192.168.1.20` 换成 NAS 局域网 IPv4 地址。省略地址时仅本机可访问。
 
 ```sh
 python3 setup_local.py 192.168.1.20
-docker compose up -d --build
+python3 auto_update.py --install
 docker compose ps
 docker compose logs --tail 20 guotrace
 ```
 
-保存第一条命令显示的**管理访问码**，它只显示一次。等容器状态显示 `healthy`，再打开管理页。
+记下第一条命令显示的一次性管理访问码。第二条命令会选择镜像、校验文件、启动服务并核对版本。GitHub 下载受限时也可[本地构建](UPDATING.md#本地构建)。首次安装后，按需运行 `python3 auto_update.py --enable` 开启[主机定时更新](UPDATING.md#开启定时更新)。
 
 ### 2. 添加第一个账号
 
@@ -65,6 +71,8 @@ docker compose logs --tail 20 guotrace
 
 ## 检查更新
 
+**想让 NAS 自己安装新版？** 按[自动更新教程](UPDATING.md)开启一次主机任务。它只在有更高正式版时替换裹迹服务，启动检查失败时尝试恢复旧镜像。网页的「每天自动检查一次」只管提醒。
+
 从 0.3.0 起，点击网页底部的版本号或 **账号管理 → 版本更新 → 立即检查**。有新版时网页会显示版本号，可直接打开更新日志和升级教程。0.2.x 用户先[手动升级一次](automation.md#升级)。
 
 **每天自动检查一次** 默认关闭，可随时取消。检查只读取 GitHub 上的 Docker 版本文件，不携带登录资料或运单。连续点击会复用一分钟内的结果。无法访问 GitHub 时保留上次成功记录，查件照常运行。检查不会自动安装、重启或替换 HA 连接器。
@@ -96,7 +104,7 @@ docker compose logs --tail 20 guotrace
 
 选「添加账号 → 京东 → 官网扫码」。首次打开浏览器可能需要几十秒。画面为空时等自动重试，仍未出现可点「重试画面」。二维码过小可点「放大扫码」。手机确认后，看到「已收到京东登录授权」再点「保存并同步」。以国内订单页验证结果为准，避免连续扫码。
 
-**HAOS 加载项扫码后保存失败**　先看网页底部的 Docker 版本。使用 0.3.0 至 0.3.2 时，请先[升级裹迹应用](DOCS.md#升级)到 0.3.3 或更高版本，再重新加载网页。已添加的账号从「账号管理 → 重新登录」进入，首次保存失败、列表里没有该账号时才点「添加账号」。保存后核对「上次成功」时间。若仍未核实订单页，可点「返回登录设置」查看其他方式。遇到平台验证请先在官网处理。
+**HAOS 加载项扫码后保存失败**　先看网页底部的 Docker 版本。使用 0.3.0 至 0.3.2 时，请先[升级裹迹应用](docker/DOCS.md#升级)到 0.3.3 或更高版本，再重新加载网页。已添加的账号从「账号管理 → 重新登录」进入，首次保存失败、列表里没有该账号时才点「添加账号」。保存后核对「上次成功」时间。若仍未核实订单页，可点「返回登录设置」查看其他方式。遇到平台验证请先在官网处理。
 
 ## 接入说明
 
@@ -107,9 +115,9 @@ docker compose logs --tail 20 guotrace
 | 看各账号件数、同步状态，或提醒待取数量增加 | 保持默认 |
 | 看地图、商品和取件码，或按包裹提醒 | 勾选「包含商品名、图片、城市路线、脱敏运单、驿站及取件码」 |
 
-1. 在 Docker 的 **账号管理 → 接入 HA** 下载连接器，解压后将 `guotrace_bridge` 文件夹放进 HA 的 `/config/custom_components/`。确认存在 `/config/custom_components/guotrace_bridge/manifest.json`，重启 HA。
-2. 回到同一页面，按上表选好权限，点「生成只读令牌」，立即复制。**已有匹配权限的令牌请继续使用**。每台 Docker 同时只有一个有效令牌，重新生成会使旧令牌失效。
-3. 在 HA 的 **设置 → 设备与服务 → 添加集成** 搜索「裹迹 Docker」，输入页面显示的 HTTPS 地址和只读令牌。查看「全部账号」和各账号设备，核对待取与运输中的件数。
+1. [一键添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，下载 **裹迹 Docker · GuoTrace Bridge** 并重启 HA。也可在 HACS 右上角「自定义存储库」填 `https://github.com/bilezhou/guotrace-docker`，类型选「集成」。没有 HACS 时，从 Docker 网页「账号管理 → 接入 HA」下载连接器，解压到 `/config/custom_components/guotrace_bridge/` 并重启 HA。两种方式选一种。
+2. 回到 Docker 网页「账号管理 → 接入 HA」，按上表选好权限，点「生成只读令牌」，立即复制。**已有匹配权限的令牌请继续使用**。每台 Docker 同时只有一个有效令牌，重新生成会使旧令牌失效。
+3. [添加裹迹 Docker 连接器](https://my.home-assistant.io/redirect/config_flow_start/?domain=guotrace_bridge)，或在 HA 的 **设置 → 设备与服务 → 添加集成** 搜索「裹迹 Docker」，输入页面显示的 HTTPS 地址和只读令牌。查看「全部账号」和各账号设备，核对待取与运输中的件数。
 4. 刷新 HA，在侧边栏打开「裹迹 Docker」。到 **设置 → 自动化与场景 → 蓝图** 创建提醒。蓝图随连接器安装，默认不会自动播报。[打开地图和蓝图教程](automation.md)
 
 <details>
@@ -190,8 +198,12 @@ card_height: 360
 - 忘记访问码时，在另一个空目录运行 `python3 /原目录/setup_local.py`，记下新安装码。仅将新文件的 `ADMIN_SHA256` 替换到原 `.env`，回原目录执行 `docker compose up -d --force-recreate guotrace`。用新安装码解锁后重新设置访问码。请勿删除数据卷。
 - 应用记录与加密密钥在同一卷，浏览器资料由目录权限保护。NAS 管理员及完整备份持有者可以访问这些信息。商品图片可能从平台加载。
 - Compose 容器以非 root 用户运行，根文件系统只读，丢弃 Linux 能力。HAOS 应用以 root 初始化专用数据目录，再降权运行网页服务。容器内 Chromium 未启用自身沙箱，登录窗口限制为对应平台域名，只操作物流相关页面。
-- 安装 `requirements.txt` 后运行 `python -m unittest discover -s tests -v`。前端测试 `tests/ui_smoke.py` 和 `tests/panel_smoke.py` 还需要本机 Chromium 或 Edge，可用 `TEST_BROWSER_BIN` 指定路径。测试只用虚构数据。
+- 进入 `docker/` 目录，安装 `requirements.txt` 后运行 `python -m unittest discover -s tests -v`。前端测试 `tests/ui_smoke.py` 和 `tests/panel_smoke.py` 还需要本机 Chromium 或 Edge，可用 `TEST_BROWSER_BIN` 指定路径。测试只用虚构数据。
 
 </details>
 
-[版本对照](https://github.com/bilezhou/homeassistant-guotrace#版本对照) · [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md) · [来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE) · [地图数据许可](static/atlas-license.txt)
+[版本对照](https://github.com/bilezhou/homeassistant-guotrace#版本对照) · [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md) · [来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE) · [地图数据许可](docker/static/atlas-license.txt)
+
+[问题反馈](https://github.com/bilezhou/guotrace-docker/issues/new/choose) · [隐私说明](SECURITY.md) · [开发与发布](CONTRIBUTING.md)
+
+本项目由AI自动维护

@@ -6,6 +6,8 @@
 
 已有 NAS 或正在用 Compose？继续用[原来的安装方式](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#安装)即可。两处数据彼此独立，不会自动迁移。请避免在两处同时同步同一账号。
 
+> **已经从原仓库安装了应用？** 先备份，保留原实例。新仓库的应用会使用独立数据目录，直接重装不会带回原账号。不要并行同步同一账号。详细说明见[升级指南](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。
+
 ## 1. 添加应用仓库
 
 支持 amd64 和 aarch64。需要下载基础镜像、Chromium 和 Python 依赖并在本机构建，建议先检查可用磁盘和内存。仅运行 HA Container 或 Core 的用户请用 Compose。
@@ -49,7 +51,7 @@ https://github.com/bilezhou/guotrace-docker
 2. **重新打开登录窗口**　在「账号管理」中对原账号点「重新登录」。列表中没有该账号时选择「添加账号 → 京东 → 官网扫码」。旧窗口无法继续使用。
 3. **核对结果**　手机确认授权后再点「保存并同步」，查看账号卡片上的「上次成功」。显示「京东国内订单页显示暂无订单」表示已核实空列表。若仍提示无法核实，请先确认京东国内站「我的订单」能正常打开，避免反复扫码。
 
-仍有问题可在 [GitHub #19](https://github.com/bilezhou/guotrace-docker/issues/19) 补充应用版本、主机架构和保存后的第一条提示。请勿提交二维码、访问码、Cookie 或订单信息。
+仍有问题可在 [GitHub #19](https://github.com/bilezhou/homeassistant-guotrace/issues/19) 补充应用版本、主机架构和保存后的第一条提示。请勿提交二维码、访问码、Cookie 或订单信息。
 
 ## 3. 可选接入 HA
 
