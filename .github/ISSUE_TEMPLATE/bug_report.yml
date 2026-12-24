@@ -1,0 +1,73 @@
+name: Docker 版问题反馈
+description: Docker 网页、账号同步、HA 连接器、地图或蓝图出现异常
+title: "[Docker] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        当前维护 Docker 独立版及配套「裹迹 Docker」连接器。[账号状态](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#账号状态) · [提醒排查](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#提醒排查)
+        这里公开可见，不要贴登录信息、原始日志、接口响应或未打码截图。安全问题请看[安全反馈](https://github.com/bilezhou/guotrace-docker/blob/main/SECURITY.md)。
+  - type: input
+    id: versions
+    attributes:
+      label: Docker 网页底部的版本号
+      description: 如果已接入 HA，请同时注明连接器和 HA Core 版本。容器无法启动时可写下载日期或提交号。
+      placeholder: 例如 Docker 0.2.1，仅使用网页
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出在哪里
+      options:
+        - 安装或升级
+        - 扫码或重新认证
+        - 包裹缺失、数量或物流状态
+        - 多账号筛选或重复运单
+        - Docker 网页或地图
+        - HA 连接器、传感器或侧边栏
+        - 蓝图或自动化
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 涉及平台和账号数量
+      placeholder: 例如 菜鸟两个账号、淘宝一个账号。请勿填写昵称或账号
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 从哪个页面开始，执行了什么操作，问题能否重复出现？
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果
+      description: 数量问题请对比同一账号、同一时段的官方应用和卡片。登录问题请说明错误出现在哪一步。
+      placeholder: 例如 单账号待取 2 件，切换到该账号后显示 3 件，清空搜索后仍是 3 件。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息（选填）
+      description: 可写错误类别、件数、浏览器、屏幕宽度，或网页与 HA 显示有何不同。
+  - type: textarea
+    id: feedback_log
+    attributes:
+      label: 账号状态（可选）
+      description: |
+        在 Docker 网页「账号管理」查看受影响账号。只需提供状态、上次成功的大概时间、下一轮是否恢复。请勿粘贴 Cookie、令牌、主机地址或账号名称。
+      placeholder: 例如 临时令牌更新未完成，上午 9 点左右成功过，下一轮已恢复
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 发布前检查
+      options:
+        - label: 已移除凭据、二维码、商品图和名称、运单、电话、地址及其他个人信息
+          required: true

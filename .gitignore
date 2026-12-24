@@ -6,3 +6,8 @@ __pycache__/
 .pytest_cache/
 access*.txt
 *.pyc
+.dist/
+*.tar.gz
+*.zip
+.venv/
+*.log

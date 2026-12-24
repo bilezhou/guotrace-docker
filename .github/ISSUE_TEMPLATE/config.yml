@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Docker 账号与同步排查
+    url: https://github.com/bilezhou/guotrace-docker/blob/main/README.md#账号状态
+    about: 查看是否需要重新登录，以及何时等待下一次同步
+  - name: 从原 HA 集成迁移
+    url: https://github.com/bilezhou/guotrace-docker/blob/main/README.md#从原集成迁移
+    about: 原 HA 集成版已停止维护。新连接器的名称为「裹迹 Docker」。
+  - name: 隐私或安全问题
+    url: https://github.com/bilezhou/guotrace-docker/blob/main/SECURITY.md
+    about: 避免在公开 Issue 中披露敏感信息

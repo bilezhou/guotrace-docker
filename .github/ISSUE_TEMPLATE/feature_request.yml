@@ -1,0 +1,22 @@
+name: Docker 版功能建议
+description: 分享一个希望 Docker 网页或配套 HA 连接器支持的场景
+title: "[Docker 建议] "
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: 想解决什么问题
+      description: 可以描述平台、设备或家里的使用场景，请勿提供真实账号、订单或登录信息。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样使用
+      placeholder: 例如 晚上到家时，仅在仍有待取包裹的情况下收到一次提醒。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现在怎么处理，有什么不便（选填）

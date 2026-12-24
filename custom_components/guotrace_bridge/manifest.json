@@ -1,0 +1,19 @@
+{
+  "domain": "guotrace_bridge",
+  "name": "裹迹 Docker · GuoTrace Bridge",
+  "version": "0.4.0",
+  "codeowners": [
+    "@bilezhou"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "documentation": "https://github.com/bilezhou/guotrace-docker#接入说明",
+  "issue_tracker": "https://github.com/bilezhou/guotrace-docker/issues"
+}

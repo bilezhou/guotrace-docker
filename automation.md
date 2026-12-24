@@ -39,7 +39,7 @@ display_mode: map
 2. 可设置勿扰时段，保留默认 HA 通知或改成手机动作。
 3. 保存并启用。首次载入或从离线恢复时跳过通知。
 
-[手动导入新增待取件蓝图](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fhomeassistant-guotrace%2Fblob%2Fmain%2Fdocker%2Fbridge%2Fcustom_components%2Fguotrace_bridge%2Fblueprints%2Fpickup_reminder.yaml)
+[手动导入新增待取件蓝图](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fguotrace-docker%2Fblob%2Fmain%2Fcustom_components%2Fguotrace_bridge%2Fblueprints%2Fpickup_reminder.yaml)
 
 ### 包裹动态提醒
 
@@ -58,7 +58,7 @@ display_mode: map
 
 </details>
 
-[手动导入包裹动态蓝图](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fhomeassistant-guotrace%2Fblob%2Fmain%2Fdocker%2Fbridge%2Fcustom_components%2Fguotrace_bridge%2Fblueprints%2Fparcel_updates.yaml)
+[手动导入包裹动态蓝图](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fguotrace-docker%2Fblob%2Fmain%2Fcustom_components%2Fguotrace_bridge%2Fblueprints%2Fparcel_updates.yaml)
 
 ### 示例 · 让小爱音箱播报到站
 

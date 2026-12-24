@@ -13,7 +13,7 @@ Docker 版沿用原裹迹 HA 集成 v0.11.15 的平台客户端、订单解析�
 
 ## 离线地图数据
 
-地形轮廓和水系取自 [Natural Earth](https://www.naturalearthdata.com/) 1:10m 公共领域数据。城市索引基于 [88250/city-geo](https://github.com/88250/city-geo) 筛选、简化和投影，按木兰宽松许可证第 2 版提供，许可文本随地图一同保存在 [static/atlas-license.txt](static/atlas-license.txt)。
+地形轮廓和水系取自 [Natural Earth](https://www.naturalearthdata.com/) 1:10m 公共领域数据。城市索引基于 [88250/city-geo](https://github.com/88250/city-geo) 筛选、简化和投影，按木兰宽松许可证第 2 版提供，许可文本随地图一同保存在 [docker/static/atlas-license.txt](docker/static/atlas-license.txt)。
 
 ## 其他参考与致谢
 

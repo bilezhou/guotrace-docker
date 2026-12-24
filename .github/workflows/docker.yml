@@ -1,0 +1,128 @@
+name: GuoTrace Docker
+on:
+  push:
+    branches: [main, 'qa/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bridge:
+    name: Docker, HACS and temporary Home Assistant
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install -r docker/requirements.txt
+          python -m venv "$RUNNER_TEMP/ha"
+          "$RUNNER_TEMP/ha/bin/python" -m pip install "homeassistant==2026.2.3" home-assistant-frontend
+      - run: |
+          python tools/bridge.py
+          cd docker
+          python -m unittest discover -s tests -q
+          python tests/bridge_smoke.py "$RUNNER_TEMP/ha/bin/python"
+          export TEST_BROWSER_BIN="$(command -v google-chrome)"
+          python tests/ui_smoke.py
+          python tests/panel_smoke.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: connector
+          path: .dist/ha-bridge.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: ${{ matrix.arch }} images, upgrade and rollback
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 26
+    env:
+      COMPOSE_PROJECT_NAME: guotrace-ci-${{ github.run_id }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and test the exact release archive
+        run: |
+          set -euo pipefail
+          export ADMIN_SHA256="$(openssl rand -hex 32)"
+          trap 'docker compose down -v' EXIT
+          docker compose config --quiet
+          version=$(jq -r .version custom_components/guotrace_bridge/manifest.json)
+          tag="guotrace-release:$version-$ARCH"
+          docker build --target runtime --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$tag" docker
+          docker image save "$tag" | gzip -1 > "guotrace-$ARCH.tar.gz"
+          python3 tools/upgrade_smoke.py "$version" "guotrace-$ARCH.tar.gz"
+          docker compose exec -T guotrace python -c 'from bridge_api import bridge_zip; import io, zipfile; z = zipfile.ZipFile(io.BytesIO(bridge_zip())); assert z.read("custom_components/guotrace_bridge/frontend/guotrace-card.js")'
+      - name: HAOS app with persistent test volume
+        working-directory: docker
+        run: bash tests/supervisor_smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: image-${{ matrix.arch }}
+          path: guotrace-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish tested release
+    needs: [bridge, image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish versioned images and point checks at the stable commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version custom_components/guotrace_bridge/manifest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Superseded commit, no publication."
+            exit 0
+          fi
+          if gh release view "v$version" --json isDraft,targetCommitish > "$RUNNER_TEMP/old-release.json" 2>/dev/null; then
+            if [[ "$(jq -r .targetCommitish "$RUNNER_TEMP/old-release.json")" == "$GITHUB_SHA" && "$(jq -r .isDraft "$RUNNER_TEMP/old-release.json")" == false ]]; then
+              git push origin HEAD:refs/heads/stable
+            else
+              echo "Existing version left untouched."
+            fi
+            exit 0
+          fi
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft==false and .prerelease==false)][0].tag_name // "v0.0.0"')
+          [[ "$(printf '%s\n' "$previous" "v$version" | sort -V | tail -1)" == "v$version" ]]
+          git archive --format zip --prefix guotrace-docker/ --output assets/guotrace-docker.zip HEAD
+          (cd assets && sha256sum guotrace-{amd64,arm64}.tar.gz guotrace-docker.zip ha-bridge.zip > SHA256SUMS)
+          python3 tools/release_notes.py "$version" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" assets/* --target "$GITHUB_SHA" --title "裹迹 Docker v$version" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          git push origin HEAD:refs/heads/stable
