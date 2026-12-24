@@ -44,12 +44,12 @@ const onward = /(?:正[在]?|已|将)?(?:发往|开往|去往|寄往|前往|运�
 function scan(event, find) {
   const line = String(event.text || "").slice(0,280).split(/预计|预计将|预估|客服电话|如有|收件人/)[0];
   const [past, future] = line.split(onward,2);
-  const location = String(event.location || "").split(onward)[0];
-  const forwarded = future ? find(future) : null;
-  const fallback = find(location, true);
-  // A destination copied into a location field does not mean the driver is there.
-  const place = find(past) || (fallback && fallback.name !== forwarded?.name &&
-    !/预计|预估|即将|目的地|收货地址/.test(location) ? fallback : null);
+  const location = String(event.location || "");
+  const forwarded = future && find(future);
+  // Never promote an estimate or the copied destination into a scan.
+  const fallback = !onward.test(location) && !/预计|预估|即将/.test(location) &&
+    !/预计|预估|即将/.test(event.text) && (!onward.test(line) || forwarded) && find(location,true);
+  const place = find(past) || (fallback && fallback.name !== forwarded?.name ? fallback : null);
   const next = future && !/^(?:下一站|途中)/.test(future.trim()) ? find(future) : null;
   return {place, next};
 }
@@ -58,10 +58,11 @@ export function routeFor(parcel, find, toTime) {
   const events = (Array.isArray(parcel.timeline) ? parcel.timeline : []).filter(e => e?.text || e?.location).slice(0,100);
   // Providers normally return newest first. Only reorder when dates are trustworthy.
   const stamp = value => Number(toTime(value)) || 0;
-  events.sort((a,b)=>stamp(b.time)-stamp(a.time));
+  if(events.every(e=>stamp(e.time))) events.sort((a,b)=>stamp(b.time)-stamp(a.time));
   const latest = {text:parcel.latest_event, location:parcel.latest_location, time:parcel.latest_time};
-  if ((latest.text || latest.location) && (!events.length ||
-      (stamp(latest.time) && stamp(latest.time) >= stamp(events[0].time)))) {
+  const includeLatest = (latest.text || latest.location) && (!events.length || !stamp(events[0].time) ||
+    (stamp(latest.time) && stamp(latest.time) >= stamp(events[0].time)));
+  if (includeLatest) {
     if (!events.length || events[0].text !== latest.text) events.unshift(latest);
     else if (!events[0].location && latest.location) events[0] = latest;
   }
@@ -84,7 +85,7 @@ export function routeFor(parcel, find, toTime) {
   // Preserve the ordered platform scans. Fill missing intermediate stops only
   // between matching anchors; do not infer backwards travel from an older scan.
   if (scans.length) {
-    if (scans.length>1 && (origin?.name===scans.at(-1).name ||
+    if (scans.length>1 && scans[0].name!==scans.at(-1).name && (origin?.name===scans.at(-1).name ||
         (!origin && lastObserved?.name===scans[0].name && points[0]?.name===scans.at(-1).name))) {
       scans.reverse();
     }
@@ -93,7 +94,7 @@ export function routeFor(parcel, find, toTime) {
     for (const p of scans) {
       const index=points.findIndex((q,i)=>i>cursor && q.name===p.name);
       if(index>=0) {
-        if(cursor>=0 || (origin && points[0]?.name===origin.name)) {
+        if(cursor>=0 || scans.length===1 || (origin && points[0]?.name===origin.name)) {
           for(const between of points.slice(cursor+1,index))
             if(!scans.some(q=>q.name===between.name))merged.push(between);
         }
@@ -101,8 +102,10 @@ export function routeFor(parcel, find, toTime) {
       }
       merged.push(index<0?p:points[index]);
     }
-    if(lastObserved?.time && stamp(lastObserved.time) && !scans.some(p=>p.name===lastObserved.name)) {
-      const tail=cursor>=0 && points[cursor].name===scans.at(-1).name ? points.slice(cursor+1) : [lastObserved];
+    const anchored=cursor>=0 && points[cursor].name===scans.at(-1).name;
+    const fresh=includeLatest && stamp(latest.time) && scan(latest,find).place?.name===lastObserved?.name;
+    if((anchored || fresh) && lastObserved?.time && stamp(lastObserved.time) && !scans.some(p=>p.name===lastObserved.name)) {
+      const tail=anchored ? points.slice(cursor+1) : [lastObserved];
       for(const item of tail) if(stamp(item.time) && merged.at(-1).name!==item.name)merged.push(item);
     }
     points=merged;
@@ -680,9 +683,11 @@ export async function mountMap(container, records, options) {
     if(fromMap) options.reveal(row);
     const path=row.points.map(p=>p.name);
     const last=path.length>3?["…",...path.slice(-3)]:path;
-    let progress=last.join(" → ") || (unlocated?"平台暂未提供可定位的城市": "暂无扫描城市");
+    let progress=last.join(" → ") || (unlocated?(options.missingHint || "暂无扫描城市，可在 Docker 网页点「查看物流 → 更新轨迹」"): "暂无扫描城市");
     if(row.next) progress+=" · 预计下一站 "+row.next.name;
     if(row.dest && row.plan.length && row.dest.name!==row.next?.name) progress+=" · 目的地 "+row.dest.name;
+    if(!row.current && row.origin) progress+=" · 发件地 "+row.origin.name;
+    if(!row.current && !row.plan.length && row.dest) progress+=" · 目的地 "+row.dest.name;
     if(row.eta) progress+=" · "+row.eta;
     describe(row.title,progress);
     if(stack.length>1) button((page+1)+"/"+stack.length+" 下一件",()=>{

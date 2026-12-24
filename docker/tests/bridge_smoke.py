@@ -57,6 +57,9 @@ async def core():
             assert status.attributes["parcels"][0]["pickup_code"]=="DEMO-123"
             assert status.attributes["parcels"][0]["pickup_source"]=="manual"
             assert status.attributes["parcels"][0]["pickup_station"]=="模拟驿站"
+            parcel = status.attributes["parcels"][0]
+            assert parcel["route_cities"] == ["上海", "苏州", "杭州"]
+            assert "PRIVATE" not in str(parcel) and "timeline" not in parcel
             print("HA",__version__,"TLS verification + config + sensors + pickup OK",flush=True)
             await check_update(hass, entry, key, entities)
             await check_automations(hass, entry, key, entities, temp)
@@ -210,7 +213,9 @@ async def fixture():
         m=Manager(temp)
         m.store.put("demo",dict(id="demo", name="本地样例", site="jd", last=1234,
             enabled=False, state="ok", rows=[dict(parcel_id="test",title="样例",
-            canonical_status="in_transit",tracking_number="DEMO12345")]))
+            canonical_status="in_transit",tracking_number="DEMO12345",
+            route_cities=["上海","杭州"],timeline=[{"text":"到达杭州市"},{"text":"到达苏州市"},
+                {"text":"到达上海市，联系PRIVATE"}])]))
         await m.request('ticket',{'id':'demo','parcel':'test','code':'DEMO-123','station':'模拟驿站'},'fixture')
         runner=web.AppRunner(build(m,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
         await runner.setup()

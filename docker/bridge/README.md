@@ -8,4 +8,6 @@
 
 HA 每分钟读取 NAS 缓存。全部账号和各账号均有状态传感器。隐藏件排除，完成件默认统计近 14 天。0.4.3 起可在「接入 HA」中更改范围，也可单独允许完整单号。更改选项后重新生成令牌并在原条目重新配置。[显示完整单号和设置历史范围](https://github.com/bilezhou/guotrace-docker#完整单号和历史范围)。明细模式下，待取件实体的 `parcels` 属性可包含 `pickup_code` 和 `pickup_station`。[在 Docker 网页补录的取件码](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#补录取件码)会标注 `pickup_source: manual`。有该实体读取权限的用户均能看到相关内容。
 
+地图上缺少轨迹时，先在 Docker 网页点「查看物流 → 更新轨迹」，再[核对账号、日期范围和扫描城市](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)。
+
 仅限可信局域网。无需向 Docker 提供 HA 管理令牌。令牌可在 Docker 网页撤销或重新生成。更新令牌后，在 HA 的连接器条目中重新配置。连接器可与旧版裹迹集成并存，设备和实体各自独立。

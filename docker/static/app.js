@@ -268,7 +268,7 @@ async function showMap(entries,gen){
  const box=$('#map');
  box.innerHTML='<div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div>';
  try{
-  const mounted=await mountMap(box,entries,{version:1,current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
+  const mounted=await mountMap(box,entries,{version:1,missingHint:"暂无扫描城市，可点「查看物流 → 更新轨迹」",current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
   if(gen===version)view=mounted;else mounted?.dispose()
  }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
 }

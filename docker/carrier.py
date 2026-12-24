@@ -105,7 +105,47 @@ def fingerprint(site, credentials):
     return hashlib.sha256((site + ':' + unquote(value)).encode()).hexdigest()
 
 
+DETAIL_LIMIT = 6
+MAP_FIELDS = ('origin_city', 'destination_city', 'route_cities')
+
+
+async def backfill_history(client, account, rows, remaining):
+    """Use spare detail slots on this account only, never overwrite delivery state."""
+    done = {row['parcel_id'] for row in rows if row['canonical_status'] in ('delivered', 'picked_up')}
+    checked = done.intersection(account.get('map_checked', ()))
+    if remaining <= 0 or account.get('import_hidden'):
+        return sorted(checked), ''
+    hidden = set(account.get('hidden', ()))
+    for row in rows:
+        pid = row['parcel_id']
+        if pid not in done or pid in checked or pid in hidden or not row.get('tracking_number'):
+            continue
+        if len(row.get('route_cities') or ()) > 1 or len(row.get('timeline') or ()) > 1:
+            continue
+        try:
+            detail = await client.async_shipping_detail(row['tracking_number'])
+        except CainiaoTokenError:
+            return sorted(checked), 'token_refresh'
+        except CainiaoRateLimitError:
+            return sorted(checked), 'limited'
+        except CainiaoAuthError:
+            raise
+        except CainiaoError:
+            break
+        checked.add(pid)
+        if detail.get('timeline'):
+            row['timeline'] = [event.as_dict() for event in detail['timeline']]
+        for key in MAP_FIELDS:
+            if detail.get(key):
+                row[key] = detail[key]
+        remaining -= 1
+        if not remaining:
+            break
+    return sorted(checked), ''
+
+
 async def read_account(account):
+    started = time.monotonic()
     site, creds = account['site'], account['creds']
     uid = fingerprint(site, creds)
     if account.get('uid', uid) != uid:
@@ -120,7 +160,7 @@ async def read_account(account):
         if site == 'jd' and account.get('profile') and client.site == 'desktop':
             client.browser_profile = account['profile']
         # The first real list request is also the login check. Do not request it twice.
-        snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=6)
+        snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=DETAIL_LIMIT)
         if snapshot.stale:
             raise Notice('平台只返回旧数据，未替换现有登录。')
         if snapshot.jd_order_state == 'international_redirect':
@@ -136,21 +176,41 @@ async def read_account(account):
             raise Notice('平台没有返回可核实的列表，已保留原数据。')
         if snapshot.account_id != client.account_id:
             raise Notice('返回的账号与绑定信息不符，已停止保存。')
-        updated = dict(creds, **client.credential_updates)
-        if fingerprint(site, updated) != uid:
+        if fingerprint(site, dict(creds, **client.credential_updates)) != uid:
             raise Notice('续期返回了其他账号，已拒绝覆盖。')
         rows = serialize(snapshot, account['id'])
         previous = {r['parcel_id']: r for r in account.get('rows', [])}
         for row in rows:
             old = previous.get(row['parcel_id'])
-            if old and not row.get('timeline') and old.get('timeline'):
-                row['timeline'] = old['timeline']
+            if old and old.get('tracking_number') == row.get('tracking_number'):
+                for key in ('timeline', *MAP_FIELDS):
+                    if not row.get(key) and old.get(key):
+                        row[key] = old[key]
+        checked = account.get('map_checked', [])
+        if site in ('cainiao', 'taobao') and rotation and not snapshot.partial:
+            used = len(rotation.checked)
+            spare = min(2 if used else DETAIL_LIMIT, DETAIL_LIMIT - used)
+            # Keep the optional pass inside the manager's 130 s sync deadline.
+            budget = min(12, 115 - (time.monotonic() - started))
+            if budget > 0:
+                try:
+                    async with asyncio.timeout(budget):
+                        checked, issue = await backfill_history(client, account, rows, spare)
+                except TimeoutError:
+                    pass
+                if issue:
+                    snapshot.partial = True
+        updated = dict(creds, **client.credential_updates)
+        if fingerprint(site, updated) != uid:
+            raise Notice('续期返回了其他账号，已拒绝覆盖。')
         result = {**account, 'creds': updated, 'uid': uid, 'rows': rows, 'last': int(time.time()),
                   'state': 'partial' if snapshot.partial else 'ok',
                   'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
                   'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
         if rotation:
             result['detail_cursor'] = rotation.cursor
+            if site in ('cainiao', 'taobao'):
+                result['map_checked'] = checked
         reconcile(result, previous, rotation, snapshot.partial)
         if snapshot.partial and issue == 'token_refresh':
             result['message'] = '临时令牌更新未完成，已保留本次读到的记录。请等待下次同步。'

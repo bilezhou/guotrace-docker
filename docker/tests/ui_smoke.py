@@ -297,6 +297,7 @@ async def check():
             await expect(page.locator('.parcel h3').filter(has_text='★')).to_have_count(2)
             await page.wait_for_selector('.gt-pin')
             await page.click('.parcel .gt-locate')
+            await expect(page.locator('.gt-map-info')).to_contain_text('上海 → 杭州')
             await snap('map')
             for width in [320,375,390,768,1400]:
                 await page.set_viewport_size({'width':width,'height':844})

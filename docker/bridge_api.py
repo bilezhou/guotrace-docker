@@ -11,6 +11,7 @@ import time
 import zipfile
 from urllib.parse import urlsplit
 
+from engine.models import _parse_event_time
 from pickup import display_rows
 from vault import replace
 
@@ -26,7 +27,7 @@ FIELDS = ('parcel_id', 'title', 'carrier', 'masked_tracking_number', 'canonical_
 _CITIES = json.loads((Path(__file__).parent / "static/guotrace-atlas.json").read_text("utf-8"))["cities"]
 _PLACE = re.compile("|".join(re.escape(n) for n in sorted(_CITIES, key=len, reverse=True)
                               if re.fullmatch("[一-鿿]+", n)))
-_ONWARD = re.compile("发往|前往|开往|寄往|去往|运往|送往|将到达|即将|目的地|下一站|预计|预估")
+_ONWARD = re.compile("发往|前往|开往|寄往|去往|运往|送往|将到达|即将|目的地|目的城市|下一站|预计|预估")
 _END = re.compile("地址|电话|收件|发件人|寄件人|联系|热线|客服|如有|签收人")
 
 
@@ -34,31 +35,81 @@ def city(text, structured=False):
     line = _END.split(str(text or "")[:180], 1)[0].strip()
     for match in _PLACE.finditer(line):
         before, after = line[:match.start()], line[match.end():]
-        if re.match("大道|街|路|公路|巷|小区|大学|银行|酒店|公寓|花园|大厦|公司|航空|商城", after):
+        if re.match("大道|大街|街|路|公路|巷|小区|大学|银行|酒店|公寓|花园|大厦|公司|航空|商城", after):
             continue
         if ((structured and not before and not after)
-                or re.match(r"市|分拨|转运|中转|物流|分拣|集散|处理|快递|网点|中心|机场|】|\]", after)
-                or re.search(r"(离开|抵达|到达|发自|运抵|已到|寄自)[\s【\[（(]*$", before)):
+                or re.match(r"市|分拨|转运|中转|物流|分拣|集散|处理|快递|网点|中心|机场|站|港|仓|】|\]", after)
+                or re.search(r"(离开|抵达|到达了?|发自|运抵|已到|寄自)[\s【\[（(]*$", before)):
             return match[0]
     return ""
 
 
+def _scan(event):
+    # A copied destination in the location field is not evidence of arrival.
+    text = str(event.get("text") or "")[:280]
+    location = str(event.get("location") or "")[:180]
+    current = city(_ONWARD.split(text, 1)[0])
+    if not current and not _ONWARD.search(location) and not re.search("预计|预估|即将", text):
+        parts = _ONWARD.split(text, 1)
+        target = city(parts[1].strip(), True) if len(parts) > 1 else ""
+        fallback = city(location, True)
+        if len(parts) == 1 or (target and target != fallback):
+            current = fallback
+    when = _parse_event_time(str(event.get("time") or "")[:48])
+    return current, when
+
+
 def city_route(row):
+    """Merge observed cities with structured stops. Never export the scan text."""
     scans = []
     for name in (row.get("route_cities") or [])[:64]:
         if place := city(name, True):
             if not scans or scans[-1] != place:
                 scans.append(place)
-    events = [] if scans else list(reversed((row.get("timeline") or [])[:64]))
-    events.append({"text":row.get("latest_event"), "location":row.get("latest_location")})
-    for event in events:
-        text, _, future = str(event.get("text") or "").partition("发往")
-        place = city(_ONWARD.split(text, 1)[0])
-        if not place and not future and not _ONWARD.search(text):
-            place = city(_ONWARD.split(str(event.get("location") or ""), 1)[0], True)
-        if place and (not scans or scans[-1] != place):
-            scans.append(place)
-    return scans[-64:]
+
+    events = [_scan(event) for event in (row.get("timeline") or [])[:100] if isinstance(event, dict)]
+    latest = _scan({"text": row.get("latest_event"), "location": row.get("latest_location"),
+                    "time": row.get("latest_time")})
+    # Retain the provider's newest-first order if dates are incomplete.
+    if events and all(t for _, t in events):
+        events.sort(key=lambda event: event[1], reverse=True)
+    include_latest = not events or not events[0][1] or (latest[1] and latest[1] >= events[0][1])
+    if include_latest:
+        events.insert(0, latest)
+    points = []
+    dated = set()
+    for place, when in reversed(events):
+        if place and (not points or points[-1] != place):
+            points.append(place)
+        if place and when:
+            dated.add(len(points) - 1)
+    if not scans or not points:
+        return (scans or points)[-64:]
+
+    origin = city(row.get("origin_city"), True)
+    if len(scans) > 1 and scans[0] != scans[-1] and (
+        origin == scans[-1] or (not origin and points[0] == scans[-1] and points[-1] == scans[0])
+    ):
+        scans.reverse()
+    # Only insert intermediate cities between matching stops, preserving order.
+    path = []
+    cursor = -1
+    for place in scans:
+        index = next((i for i in range(cursor + 1, len(points)) if points[i] == place), None)
+        if index is not None:
+            if cursor >= 0 or points[0] == origin or len(scans) == 1:
+                path.extend(p for p in points[cursor+1:index] if p not in scans)
+            cursor = index
+        path.append(place)
+    # A disconnected old timeline must not move a structured pin backwards.
+    anchored = cursor >= 0 and points[cursor] == scans[-1]
+    fresh = include_latest and latest[1] and latest[0] == points[-1]
+    if (anchored or fresh) and points[-1] not in scans and len(points) - 1 in dated:
+        start = cursor + 1 if anchored else len(points) - 1
+        for i in range(start, len(points)):
+            if i in dated and path[-1] != points[i]:
+                path.append(points[i])
+    return path[-64:]
 
 
 def bridge_zip():

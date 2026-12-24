@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.4 · 2026-12-24
+
+- **历史件补轨迹**　[反馈 #3](https://github.com/bilezhou/guotrace-docker/issues/3) · 菜鸟和淘宝优先查未完成件，有余量时分批补查已签收、已取件的路线。每轮仍最多查 6 件详情，跳过已隐藏的历史件。
+- **地图中转城市**　HA 现在会在平台路线的已知节点之间补入时间线里的扫描城市。保留同一包裹此前获取的城市路线，旧轨迹不会改写新状态。
+- **怎么查看**　更新 Docker 服务或 HAOS 应用和 HA 连接器，重启 HA。若只想查一件，可在 Docker 网页点「查看物流 → 更新轨迹」。[地图排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
+
 ## Docker 版 0.4.3 · 2026-12-24
 
 - **HA 完整运单号**　[反馈 #1](https://github.com/bilezhou/guotrace-docker/issues/1) · 在 Docker「接入 HA」中单独授权后，可在物流摘要里按需查看，也可用 `show_tracking_number: true` 在仪表盘卡片直接显示。原令牌继续脱敏。

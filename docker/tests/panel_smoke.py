@@ -70,11 +70,23 @@ async def test():
             page.on("pageerror",lambda e:errors.append(str(e)))
             await page.goto("http://127.0.0.1:"+str(runner.addresses[0][1]))
             await page.wait_for_selector(".gt-pin")
+            routes = await page.evaluate("""async () => {
+              const {cityIndex,routeFor}=await import('/guotrace_bridge/guotrace-map.js');
+              const find=cityIndex({上海:[0,0],苏州:[1,1],杭州:[2,2]});
+              const timeline=['上海','苏州','杭州'].map((name,i)=>({time:String(i+1),text:'到达'+name+'市'}));
+              return [{route_cities:['上海','杭州'],timeline},
+                      {route_cities:['杭州'],timeline},
+                      {route_cities:['杭州'],timeline:[timeline[0]],latest_event:'本人已签收',latest_time:'4'},
+                      {latest_event:'预计明天抵达杭州市',latest_location:'杭州'}]
+                .map(p=>routeFor(p,find,Number).points.map(c=>c.name));
+            }""")
+            assert routes == [["上海","苏州","杭州"],["上海","苏州","杭州"],["杭州"],[]],routes
             await expect(page.locator('article strong')).to_have_text('补录取件码 示例 01')
             if os.getenv("GT_PANEL_SCREEN"):
                 await page.screenshot(path=os.environ["GT_PANEL_SCREEN"])
             await page.click("article h4")
             await expect(page.locator(".gt-selected")).to_have_count(1)
+            await expect(page.locator(".gt-map-info")).to_contain_text("南京 → 上海 → 杭州")
             await expect(page.locator("dialog")).to_have_count(0)
             await page.click(".gt-map-info button:has-text('查看物流')")
             await expect(page.locator("dialog input")).to_have_value("gt_example0")

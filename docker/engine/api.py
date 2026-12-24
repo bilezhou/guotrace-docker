@@ -1281,7 +1281,9 @@ class CainiaoClient:
             parcel
             for parcel in parcels
             if parcel.canonical_status not in COMPLETED_STATUSES
-        ] or parcels
+        ]
+        # The Docker adapter spends unused slots on history after it has checked
+        # the account identity and hidden IDs, without reclassifying signed items.
         if candidates and limit and not skip_details:
             self.sync_stage = "detail"
             for parcel in self.rotation.select(candidates, limit):
@@ -1302,8 +1304,18 @@ class CainiaoClient:
                 except CainiaoError as err:
                     _LOGGER.debug("Unable to enrich parcel (%s)", type(err).__name__)
                     continue
+                number = str(detail.get("mail_no") or "").upper()
+                if number and number != parcel.tracking_number.upper():
+                    continue
                 self._detail_cache[parcel.tracking_number.upper()] = detail
                 self._apply_detail(parcel, detail)
+                # An older detail must not regress a newer list status. Its
+                # historical scans still belong on the map and in the timeline.
+                if not parcel.timeline and detail.get("timeline"):
+                    parcel.timeline = detail["timeline"]
+                for key in ("origin_city", "destination_city", "route_cities"):
+                    if not getattr(parcel, key) and detail.get(key):
+                        setattr(parcel, key, detail[key])
 
         untracked.sort(key=lambda row: row["date"], reverse=True)
         updated_at = datetime.now(timezone.utc).isoformat()
