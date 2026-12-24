@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.3 · 2026-12-24
+
+- **HA 完整运单号**　[反馈 #1](https://github.com/bilezhou/guotrace-docker/issues/1) · 在 Docker「接入 HA」中单独授权后，可在物流摘要里按需查看，也可用 `show_tracking_number: true` 在仪表盘卡片直接显示。原令牌继续脱敏。
+- **已完成包裹范围**　[反馈 #2](https://github.com/bilezhou/guotrace-docker/issues/2) · HA 可单独选仅未完成、近 3 / 7 / 14 / 30 天或全部已同步记录。默认仍是 14 天，未完成包裹不受限制。
+- **如何启用**　先更新 Docker 或 HAOS 应用和 HA 连接器。只有更改授权或时间范围时才需要重新生成令牌，并在 HA 的原连接器上重新配置。[完整单号和历史范围教程](https://github.com/bilezhou/guotrace-docker#完整单号和历史范围)
+
 ## Docker 版 0.4.2 · 2026-12-24
 
 - **网页和 HA 版本提醒**　版本文件超时时改查 GitHub Releases。两个渠道都失败时保留上次成功记录，开启每日检查后会在约 15 分钟后再试，最多补试两次。查件不受影响。

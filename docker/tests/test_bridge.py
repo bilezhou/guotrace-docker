@@ -52,6 +52,48 @@ class TestBridge(IsolatedAsyncioTestCase):
         br.revoke()
         self.assertFalse(Bridge(self.root).valid("Bearer "+new))
 
+    async def test_full_tracking_requires_new_explicit_grant(self):
+        br=self.m.bridge
+        row=dict(parcel_id="p",tracking_number="Abc12345",masked_tracking_number="Abc***45",canonical_status="in_transit")
+        data={"a":dict(id="a",name="Test",rows=[row,dict(row,parcel_id="x",tracking_number="Ab***45")])}
+        for scope,flag in [(False,True),(True,False),(True,"true"),(True,1)]:
+            old=br.issue(scope,full_tracking=flag)["key"]
+            self.assertNotIn("Abc12345",json.dumps(br.snapshot(data)))
+        grant=br.issue(True,full_tracking=True)
+        self.assertFalse(br.valid("Bearer "+old))
+        fresh=Bridge(self.root)
+        self.assertTrue(fresh.info()["full_tracking"])
+        snap=fresh.snapshot(data)
+        for group in (snap,snap["accounts"][0]):
+            self.assertEqual(group["items"][0]["tracking_number"],"Abc12345")
+            self.assertNotIn("tracking_number",group["items"][1])
+        fresh.issue(True)
+        self.assertNotIn("Abc12345",json.dumps(fresh.snapshot(data)))
+        self.assertFalse(fresh.valid("Bearer "+grant["key"]))
+
+    async def test_completed_history_scope(self):
+        from unittest.mock import patch
+        br=self.m.bridge
+        recent=dict(parcel_id="new",canonical_status="delivered",tracking_number="NEW",sort_time=100*86400)
+        old=dict(recent,parcel_id="old",tracking_number="OLD",sort_time=80*86400)
+        active=dict(old,canonical_status="in_transit",tracking_number="ACTIVE")
+        data={"a":dict(id="a",name="A",hidden=["hidden"],rows=[recent,old,active,dict(old,parcel_id="hidden",tracking_number="SECRET")]),
+              "b":dict(id="b",name="B",rows=[dict(old,sort_time=75*86400,canonical_status="in_transit")])}
+        with patch('bridge_api.time.time',return_value=114*86400), patch('bridge_api.display_rows',side_effect=lambda a,t:a['rows']):
+            for days,count in [(0,1),(3,1),(7,1),(14,2),(30,2),(-1,3)]:
+                br.issue(True,full_tracking=True,completed_days=days)
+                snap=Bridge(self.root).snapshot(data)
+                self.assertEqual(snap["completed_days"],days)
+                self.assertEqual(len(snap["items"]),count)
+                self.assertNotIn("SECRET",json.dumps(snap))
+                self.assertIn("ACTIVE",json.dumps(snap["items"]))
+            br._save({"details":False})
+            self.assertEqual(len(br.snapshot(data)["items"]),2)
+            self.assertFalse(br.info()["full_tracking"])
+            for value in [True,False,-2,100,"14",None]:
+                with self.assertRaises(ValueError):
+                    br.issue(True,completed_days=value)
+
     async def test_http_read_only(self):
         app=build(self.m,hashlib.sha256(b'test').hexdigest(),'127.0.0.1','18445')
         async with TestClient(TestServer(app)) as c:

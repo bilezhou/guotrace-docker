@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from pickup import display_rows
 from vault import replace
 
+HISTORY_DAYS = (0, 3, 7, 14, 30, -1)
 ACTIVE = ('ready_for_pickup', 'in_transit', 'out_for_delivery', 'pending_shipment', 'exception')
 CLOSED = ('delivered', 'picked_up', 'returned', 'cancelled')
 FIELDS = ('parcel_id', 'title', 'carrier', 'masked_tracking_number', 'canonical_status',
@@ -85,16 +86,29 @@ class Bridge:
         self.path = path / 'bridge.json'
         self.state = json.loads(self.path.read_text('utf-8')) if self.path.exists() else {}
 
+    @property
+    def completed_days(self):
+        days = self.state.get('completed_days')
+        return days if type(days) is int and days in HISTORY_DAYS else 14
+
+    @property
+    def full_tracking(self):
+        return self.state.get('details') is True and self.state.get('full_tracking') is True
+
     def info(self):
         return {'active':bool(self.state.get('digest')), 'details':bool(self.state.get('details')),
+                'completed_days':self.completed_days, 'full_tracking':self.full_tracking,
                 'created':self.state.get('created',0)}
 
-    def issue(self, details):
+    def issue(self, details, *, full_tracking=False, completed_days=14):
+        if type(completed_days) is not int or completed_days not in HISTORY_DAYS:
+            raise ValueError('Invalid HA history window')
         cert = (self.path.parent / 'local.crt').read_text('ascii')
         pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
         key = 'gt1.' + pin + '.' + secrets.token_urlsafe(32)
         self._save({'digest':hashlib.sha256(key.encode()).hexdigest(), 'created':int(time.time()),
-                    'details':details is True})
+                    'details':details is True, 'completed_days':completed_days,
+                    'full_tracking':details is True and full_tracking is True})
         return {**self.info(), 'key':key}
 
     def revoke(self):
@@ -120,7 +134,8 @@ class Bridge:
         groups = []
         merged = {}
         now = time.time()
-        cutoff = now - 14*86400
+        days = self.completed_days
+        cutoff = now - days * 86400
         for a in accounts.values():
             group = {k:a.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'enabled')}
             items = group['items'] = []
@@ -131,12 +146,14 @@ class Bridge:
                 status = row.get('canonical_status')
                 label = 'done' if status in CLOSED else status if status in ACTIVE else 'other'
                 stamp = row['sort_time']
-                expired = label == 'done' and stamp < cutoff
+                expired = label == 'done' and (days == 0 or (days > 0 and stamp < cutoff))
                 number = (row.get('tracking_number') or '').strip().upper()
                 unique = number if number and '*' not in number else None
                 item = {'group':label}
                 if details and not expired:
                     item.update({k:row.get(k,'') for k in FIELDS})
+                    if self.full_tracking and unique and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', unique):
+                        item['tracking_number'] = row['tracking_number'].strip()
                     item['route_cities'] = city_route(row)
                     for key in ("origin_city", "destination_city"):
                         item[key] = city(row.get(key), True)
@@ -168,4 +185,5 @@ class Bridge:
                     merged[unique][1]['followed'] = item['followed'] or previous[1]['followed']
             groups.append(group)
         return {'schema':1, 'instance':self.state['instance'], 'details':details, 'accounts':groups,
+                'full_tracking':self.full_tracking, 'completed_days':days,
                 'items':[v[1] for v in merged.values() if v[1] is not None]}

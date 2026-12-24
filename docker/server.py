@@ -244,7 +244,11 @@ class Manager:
             return self.bridge.info()
         if action == 'ha_create':
             self.limit(('ha', user), 6, 90)
-            return self.bridge.issue(data.get('details'))
+            try:
+                return self.bridge.issue(data.get('details'), full_tracking=data.get('full_tracking'),
+                                         completed_days=data.get('completed_days', 14))
+            except ValueError as exc:
+                raise Notice('请重新选择 HA 已完成包裹的时间范围。') from exc
         if action == 'ha_revoke':
             return self.bridge.revoke()
         if action == 'list':

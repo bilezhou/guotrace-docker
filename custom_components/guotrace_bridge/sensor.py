@@ -14,7 +14,7 @@ GROUPS = {
     "out_for_delivery": ("派送中", "mdi:truck-delivery-outline"),
     "pending_shipment": ("待发货", "mdi:clock-outline"),
     "exception": ("异常", "mdi:alert-circle-outline"),
-    "done": ("近 14 天已完成", "mdi:check-circle-outline"),
+    "done": ("已完成", "mdi:check-circle-outline"),
     "other": ("其他", "mdi:dots-horizontal"),
 }
 
@@ -106,7 +106,9 @@ class ParcelCount(CoordinatorEntity, SensorEntity):
             attrs = {"account":target["name"], "platform":target["site"], "sync_state":target["state"],
                      "last_sync":target["last"], "sync_enabled":target["enabled"]}
         attrs.update(guotrace_docker=self.server, account_ref=self.aid, group=self.group,
-                     has_details=self.coordinator.data["details"])
+                     has_details=self.coordinator.data["details"],
+                     has_full_tracking=self.coordinator.data.get("full_tracking") is True,
+                     completed_days=self.coordinator.data.get("completed_days", 14))
         if self.coordinator.data["details"] and self.group != "all":
             attrs["parcels"] = self.rows()
         return attrs

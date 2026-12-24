@@ -52,6 +52,8 @@ async def core():
             key = next(e.entity_id for e in entities if e.unique_id.endswith("_all_ready_for_pickup"))
             status = hass.states.get(key)
             assert status.state == "1", status.state
+            assert status.attributes["has_full_tracking"] and status.attributes["completed_days"]==30
+            assert status.attributes["parcels"][0]["tracking_number"]=="DEMO12345"
             assert status.attributes["parcels"][0]["pickup_code"]=="DEMO-123"
             assert status.attributes["parcels"][0]["pickup_source"]=="manual"
             assert status.attributes["parcels"][0]["pickup_station"]=="模拟驿站"
@@ -174,7 +176,7 @@ async def check_automations(hass, entry, pickup, entities, temp):
     co.async_set_updated_data(copy.deepcopy(snapshot))
     await hass.async_block_till_done()
     assert set(record) == {"count","pickup","follow","1件快递到驿站了，请记得取件。"}, record
-    assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events)
+    assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events) and "DEMO12345" not in str(events)
     record.clear()
     row["scan_ref"] = "next"
     row["pickup_station"] = ""
@@ -214,7 +216,7 @@ async def fixture():
         await runner.setup()
         await web.TCPSite(runner,"127.0.0.1",0,ssl_context=tls(Path(temp),"127.0.0.1")).start()
         try:
-            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True)["key"]}
+            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True,full_tracking=True,completed_days=30)["key"]}
             from bridge_api import bridge_zip
             bundle=Path(temp)/"bridge.zip"
             bundle.write_bytes(bridge_zip())

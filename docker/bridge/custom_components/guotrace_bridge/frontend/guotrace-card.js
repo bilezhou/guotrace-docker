@@ -61,6 +61,9 @@ class DockerParcels extends HTMLElement {
   const scoped=Object.fromEntries(all.filter(r=>r.attributes.account_ref===this.account).map(r=>[r.attributes.group,r]));
   const meta=scoped.all?.attributes||{};
   const notice=syncNotice(meta,accounts);
+  const full=c.show_tracking_number===true;
+  const days=meta.completed_days??14;
+  const range=days===-1?'全部时间':days===0?'仅未完成':'近 '+days+' 天';
   const parcels=Object.keys(states).filter(k=>k!=='all'&&(this.group==='all'||k===this.group)).flatMap(k=>scoped[k]?.attributes.parcels||[]);
   const map=this.map&&meta.has_details;
   const height=compact?Math.min(1200,Math.max(210,Number(c.card_height)||360)):0;
@@ -87,6 +90,8 @@ class DockerParcels extends HTMLElement {
   <a href="${safe(server)}" target="_blank" rel="noopener noreferrer">打开裹迹 ↗</a></header>
   <nav>${Object.entries(states).map(([k,v])=>'<button data-k="'+k+'" class="'+(this.group===k?'active':'')+'">'+v+' '+safe(scoped[k]?.state||0)+'</button>').join('')}</nav>
   ${notice?'<small class="note" role="status">'+safe(notice)+'</small>':''}
+  ${full&&meta.has_details&&!meta.has_full_tracking?'<small class="note">显示完整运单号需要在 Docker 的「接入 HA」中额外授权，再在 HA 重新配置令牌。</small>':''}
+  ${this.group==='done'?'<small>已完成范围 · '+safe(range)+'　可在 Docker「接入 HA」中设置</small>':''}
   <main>${map?'<aside><div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div></aside>':''}<section></section></main></ha-card>`;
   const picker=root.querySelector('#server');if(picker)picker.onchange=e=>{this.server=e.target.value;this.account=this.group='all';this.selected=null;this.draw()};
   root.querySelector('#account').onchange=e=>{this.account=e.target.value;this.group='all';this.draw()};
@@ -96,8 +101,10 @@ class DockerParcels extends HTMLElement {
   if(!parcels.length)section.textContent=!meta.has_details?'当前授权仅显示数量。地图和包裹动态提醒需要在 Docker 生成包含明细的令牌，并在 HA 重新配置。':'暂无符合条件的包裹';
   const entries=parcels.map(p=>{
    const node=document.createElement('article');
+   const tracking=full&&((meta.has_full_tracking&&p.tracking_number)||p.masked_tracking_number);
    node.innerHTML=(p.image_url&&c.show_images!==false?'<img loading="lazy" referrerpolicy="no-referrer" src="'+safe(p.image_url)+'" alt="">':'')+
       '<div><b>'+(p.followed?'★ ':'')+safe(states[p.group])+'</b> <small>'+safe([p.carrier,c.show_account!==false?p.account:''].filter(Boolean).join(' · '))+'</small><h4>'+safe(p.title)+'</h4>'+
+      (tracking?'<small style="display:block;overflow-wrap:anywhere;user-select:text">运单 '+safe(tracking)+'</small>':'')+
       (p.pickup_code&&c.show_pickup!==false?'<strong>'+(p.pickup_source==='manual'?'补录取件码 ':'取件码 ')+safe(p.pickup_code)+'</strong>':'')+
       '<small>'+safe(p.pickup_station||p.estimated_delivery||p.latest_time)+'</small>'+(this.map?'<br><button class="gt-locate">定位</button>':'')+(!compact?'<button class="summary">查看物流</button>':'')+'</div>';
    const summary=node.querySelector('.summary');if(summary)summary.onclick=()=>this.detail(p,server);
@@ -112,21 +119,28 @@ class DockerParcels extends HTMLElement {
   dialog.setAttribute('aria-label','物流摘要');
   const cities=(p.route_cities||[]);
   const path=Array.isArray(cities)?cities.map(x=>typeof x==='string'?x:x?.city||x?.name).filter(Boolean).join(' → '):'';
-  const lines=[['物流状态',states[p.group]],['快递公司',p.carrier],['运单',p.masked_tracking_number],
+  const full=this.config.show_tracking_number===true;
+  const lines=[['物流状态',states[p.group]],['快递公司',p.carrier],['运单',(full&&p.tracking_number)||p.masked_tracking_number],
     ['最新时间',p.latest_time],['扫描城市',path],['预计送达',p.estimated_delivery],
     ['取件站',p.pickup_station],[p.pickup_source==='manual'?'补录取件码':'取件码',this.config.show_pickup!==false&&p.pickup_code]];
   dialog.innerHTML='<header><b>物流摘要</b><button aria-label="关闭">✕</button></header><h4>'+safe(p.title)+'</h4>'+
     lines.filter(([,v])=>v).map(([k,v])=>'<p><small>'+k+'　</small>'+safe(v)+'</p>').join('')+
+    (!full&&p.tracking_number?'<button class="reveal" type="button">查看完整运单号</button>':'')+
     (p.watch_id?'<label>蓝图跟踪标识<input readonly aria-label="蓝图跟踪标识" value="'+safe(p.watch_id)+'"></label><p><small>'+(p.followed?'★ 已关注':'未关注')+' · 在 Docker 的包裹详情中设置关注</small></p>':'')+
     '<p><a href="'+safe(server)+'" target="_blank" rel="noopener noreferrer">到 Docker 查看完整轨迹 ↗</a></p>';
   dialog.querySelector('button').onclick=()=>dialog.close();
+  const reveal=dialog.querySelector('.reveal');
+  if(reveal)reveal.onclick=()=>{
+   const n=document.createElement('p');
+   n.style.userSelect='text';n.textContent='完整运单号　'+p.tracking_number;reveal.replaceWith(n)
+  };
   const field=dialog.querySelector('input');if(field)field.onclick=()=>field.select();
   dialog.onclose=()=>dialog.remove();
   this.shadowRoot.append(dialog);dialog.showModal()
  }
  async mount(box,entries,gen,server){
   try {
-   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.4.2');
+   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.4.3');
    if(gen!==this.gen)return;
    const map=await mountMap(box,entries,{version:1,current:()=>gen===this.gen,timestamp:t=>Date.parse(t)||0,
      dark:this.dark,size:40,selected:this.selected,save:id=>this.selected=id,details:p=>this.detail(p,server),reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
