@@ -96,6 +96,9 @@ jobs:
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          # The previous stable commit must be available for a fast-forward push.
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: assets
@@ -111,8 +114,8 @@ jobs:
             echo "Superseded commit, no publication."
             exit 0
           fi
-          if gh release view "v$version" --json isDraft,targetCommitish > "$RUNNER_TEMP/old-release.json" 2>/dev/null; then
-            if [[ "$(jq -r .targetCommitish "$RUNNER_TEMP/old-release.json")" == "$GITHUB_SHA" && "$(jq -r .isDraft "$RUNNER_TEMP/old-release.json")" == false ]]; then
+          if gh release view "v$version" --json isDraft,isPrerelease > "$RUNNER_TEMP/old-release.json" 2>/dev/null; then
+            if [[ "$(git rev-parse "v$version^{commit}")" == "$GITHUB_SHA" && "$(jq -r '.isDraft or .isPrerelease' "$RUNNER_TEMP/old-release.json")" == false ]]; then
               git push origin HEAD:refs/heads/stable
             else
               echo "Existing version left untouched."
