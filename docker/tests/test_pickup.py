@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 from carrier import read_account
 from engine.api import CainiaoClient
-from engine.models import DetailRotation
-from engine.providers import PinduoduoClient, XiaomiClient
+from engine.models import DetailRotation, Parcel, TrackingEvent
+from engine.providers import PinduoduoClient, XiaomiClient, _OrderLookup
 from pickup import MANUAL_TTL, DETAIL_TTL, reconcile
 from server import Manager, visible
 from vault import tls
@@ -27,6 +27,55 @@ class Pickup(IsolatedAsyncioTestCase):
 
     async def save(self, **kwargs):
         return await self.manager.request('ticket',dict(id='a',parcel='p',**kwargs),'fixture')
+
+    async def test_station_instructions_without_station_name(self):
+        for message in (
+            '快件已送达【菜鸟-示例门店】，取件地址：服务中心，请及时取件。如遇取件码问题请联系快递员',
+            '快件已送达，请出示手机号尾号取件',
+            '请出示手机号***取件',
+            '扫码取件或通过取件号取件',
+            '您的快件已暂存，扫码取件或通过取件号取件',
+        ):
+            with self.subTest(message=message):
+                parcel = Parcel("a", "样例", "TEST00001234", source="pdd", raw_status="已签收",
+                                timeline=[TrackingEvent(time="2026-12-20 16:00:00", text=message)])
+                parcel.refresh_status()
+                row = parcel.as_dict()
+                self.assertEqual(row["canonical_status"], "ready_for_pickup")
+                self.assertEqual(row["pickup_code"], "")
+                self.assertTrue(visible(dict(self.account, rows=[row]))["rows"][0]["can_add_ticket"])
+
+    async def test_pdd_shop_scan_only_uses_available_matching_ticket(self):
+        client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
+        ref = _OrderLookup("TEST00001234", "demo", None)
+        parcel = Parcel("a", "样例", ref.tracking, source="pdd", raw_status="已签收")
+        event = dict(time="2026-12-20 16:00:00", text="已送达【示例店】，取件地址：服务中心，请及时取件")
+        shipping = dict(mailNo=ref.tracking, traces=[event])
+        cabinet = dict(code="03-002", status="3")
+        for data, expected in ((cabinet, "03-002"), ({}, ""), (dict(cabinet, status="4"), "")):
+            store = dict(orderSn=ref.order_sn, traceData=dict(shipping=shipping), cabinetData=data)
+            html = "window.rawData=" + json.dumps(dict(store=store))
+            row = client._parse_order_shipment(html, parcel, ref).as_dict()
+            self.assertEqual(row["canonical_status"], "ready_for_pickup")
+            self.assertEqual(row["pickup_code"], expected)
+        shipping["mailNo"] = "OTHER0000001"
+        self.assertIsNone(client._parse_order_shipment("window.rawData=" + json.dumps(dict(store=store)), parcel, ref))
+
+    async def test_pickup_instructions_do_not_reopen_or_anticipate(self):
+        for message in (
+            '快件已送达，本人已签收。如遇取件码问题请联系快递员',
+            '快件已送达，收件人已取件，请及时取件',
+            '已送达收件人，请及时取件',
+            '已送达，快递员上门取件',
+            '正在派送，送达后请出示手机号取件',
+            '取件地址为服务中心，尚未入库，请及时取件',
+            '已送达，若您需要扫码取件请咨询客服',
+            '快件已送达【服务中心】',
+        ):
+            with self.subTest(message=message):
+                parcel = Parcel("a", "样例", "TEST00001234", source="pdd", latest_event=message)
+                parcel.refresh_status()
+                self.assertNotEqual(parcel.as_dict()["canonical_status"], "ready_for_pickup")
 
     async def test_manual_is_account_local_persistent_and_reversible(self):
         self.manager.store.put('b',dict(self.account,id='b'))

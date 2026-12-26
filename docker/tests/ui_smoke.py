@@ -246,6 +246,27 @@ async def check():
                 assert events.count('begin')==1 and events.count('save')==(1 if platform=='jd' else 2)
             await page.unroute('**/api/{begin,frame,save}',bind_success)
             await page.set_viewport_size({'width':1280,'height':850})
+            # One parcel across two platforms. Enrich only the overview, never the original rows.
+            photo = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+            sample = dict(parcel_id='p',tracking_number='TEST00001234',canonical_status='ready_for_pickup',
+                          latest_time='2026-12-20 16:00:00',title='示例商品',image_url=photo)
+            scan = dict(sample,title='快递包裹',image_url='',pickup_code='DEMO-15')
+            for aid,site,item in [('shop','pdd',sample),('station','cainiao',scan)]:
+                m.store.put(aid,dict(id=aid,site=site,name=aid,last=1800000000,rows=[dict(item,entry_id=aid)],
+                                     enabled=False,method='web',state='ok'))
+            await page.reload()
+            await expect(page.locator('.parcel')).to_have_count(1)
+            await expect(page.locator('.parcel h3')).to_have_text('示例商品')
+            await expect(page.locator('.parcel img')).to_have_attribute('src',photo)
+            await expect(page.locator('.parcel .pickup b')).to_have_text('DEMO-15')
+            await page.select_option('#account','station')
+            await expect(page.locator('.parcel h3')).to_have_text('快递包裹')
+            await expect(page.locator('.parcel img')).to_have_count(0)
+            await page.select_option('#account','shop')
+            await expect(page.locator('.parcel .pickup')).to_have_count(0)
+            await page.select_option('#account','')
+            m.store.put('shop',None)
+            m.store.put('station',None)
             parcels=[]
             for i,status in enumerate((ParcelStatus.READY_FOR_PICKUP, ParcelStatus.IN_TRANSIT,ParcelStatus.OUT_FOR_DELIVERY)):
                 p=Parcel('sample','样例账号','TEST00000'+str(i),title=['帆布通勤包','便携蓝牙音箱','马克杯'][i],canonical_status=status,

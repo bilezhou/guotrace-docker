@@ -24,6 +24,41 @@ class TestBridge(IsolatedAsyncioTestCase):
         self.m = Manager(self.root)
         tls(self.root, "127.0.0.1")
 
+    async def test_duplicate_pickup_product_only_in_overview(self):
+        br = self.m.bridge
+        number = "TEST00001234"
+        image = "https://images.example.org/item.jpg"
+        row = dict(parcel_id="p", tracking_number=number, canonical_status="ready_for_pickup",
+                   latest_time="2026-12-20 16:00:00", title="示例商品", image_url=image)
+        shop = dict(id="shop", site="pdd", name="商城", rows=[row], notes={"p":"PRIVATE"})
+        scan = dict(row, tracking_number=number.lower(), title="快递包裹", image_url="", pickup_code="DEMO-15")
+        station = dict(id="station", site="cainiao", name="驿站", rows=[scan])
+        data = {"shop":shop, "station":station}
+        br.issue(False)
+        summary = br.snapshot(data)
+        self.assertEqual(len(summary["items"]), 1)
+        self.assertNotIn("title", summary["items"][0])
+        br.issue(True)
+        for source in (data, dict(reversed(list(data.items())))):
+            result = br.snapshot(source)
+            merged, = result["items"]
+            self.assertEqual(merged["entry_id"], "station")
+            self.assertEqual(merged["title"], row["title"])
+            self.assertEqual(merged["image_url"], image)
+            self.assertEqual(merged["pickup_code"], "DEMO-15")
+            local = {a["id"]:a["items"][0] for a in result["accounts"]}
+            self.assertEqual(local["station"]["title"], "快递包裹")
+            self.assertNotIn("image_url", local["station"])
+            self.assertFalse(local["shop"]["pickup_code"])
+            self.assertNotIn("PRIVATE", json.dumps(result))
+        shop["hidden"] = ["p"]
+        self.assertNotIn(image, json.dumps(br.snapshot(data)))
+        shop["hidden"] = []
+        row["image_url"] = image + "?token=PRIVATE"
+        self.assertNotIn("image_url", br.snapshot(data)["items"][0])
+        row["tracking_number"] = scan["tracking_number"] = "TEST*****234"
+        self.assertEqual(len(br.snapshot(data)["items"]), 2)
+
     async def test_scopes_and_duplicates(self):
         row = dict(parcel_id="p",title="Sample",tracking_number="AA11111222",masked_tracking_number="AA*****22",
                    latest_time="2026-02-01",pickup_code="PICKUP",pickup_station="STATION",canonical_status="ready_for_pickup",

@@ -229,11 +229,21 @@ class Bridge:
                 unique = unique or (a['id'], n)
                 rank = (stamp, label == 'done', bool(row.get('pickup_code')))
                 previous = merged.get(unique)
-                if not previous or rank > previous[0]:
+                wins = not previous or rank > previous[0]
+                if wins:
                     # A completed copy outside the window still supersedes older scans.
                     merged[unique] = (rank, None if expired else dict(item, entry_id=a['id']))
                 if details and previous and previous[1] and not expired:
-                    merged[unique][1]['followed'] = item['followed'] or previous[1]['followed']
+                    winner = merged[unique][1]
+                    other = previous[1] if wins else item
+                    winner['followed'] = winner['followed'] or other['followed']
+                    # Fill display gaps only on the overview copy, using the scoped fields above.
+                    if (winner['entry_id'] != other['entry_id'] and isinstance(unique, str)
+                            and re.fullmatch(r'(?=.*[0-9])[A-Z0-9-]{8,48}', unique)):
+                        if (not winner.get('title') or winner['title'] == '快递包裹') and other.get('title'):
+                            winner['title'] = other['title']
+                        if not winner.get('image_url') and other.get('image_url'):
+                            winner['image_url'] = other['image_url']
             groups.append(group)
         return {'schema':1, 'instance':self.state['instance'], 'details':details, 'accounts':groups,
                 'full_tracking':self.full_tracking, 'completed_days':days,

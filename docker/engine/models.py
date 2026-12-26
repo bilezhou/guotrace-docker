@@ -298,6 +298,14 @@ def is_station_arrival(text: str) -> bool:
         return False
     if _contains(value, ("待取件", "已到站", "待自提", "待领取", "已入柜", "请凭取件码领取", "请凭取货码领取")):
         return True
+    # Some pickup shops are identified only by their address or collection instructions.
+    if not _contains(value, ("已送达收件人", "快递员取件", "上门取件", "送达后", "到站后", "入库后")):
+        instruction = r"请(?:您)?(?:凭|出示)(?:手机号码?|尾号|取件号)[^，,。；;]{0,16}取件|扫码取件或通过取件号取件"
+        if re.fullmatch(rf"(?:{instruction})[。！!]?", value):
+            return True
+        if (_contains(value, ("已送达", "已暂存", "已到达", "已存放", "已代收", "已入库", "取件地址"))
+                and re.search(rf"请(?:您)?(?:及时|尽快|前往)取件|扫码取件|凭取货码.{{0,6}}领取|{instruction}", value)):
+            return True
     return _contains(value, _STATION_TERMS) and (
         _contains(value, _STATION_HANDOFF_TERMS)
         or bool(re.search(r"(?:已由|已被|已放在|已送至).{0,42}(?:驿站|代收点|快递柜|自提柜|自提点)(?:.{0,10}代收)?", value))

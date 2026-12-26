@@ -181,7 +181,14 @@ function rows(){
   const id=p.tracking_number?.trim().toUpperCase();
   if(id&&!hiding&&!id.includes('*')){
    const prior=seen.get(id);
-   if(prior){prior.matches||=p.matches;prior.followed||=p.followed;continue}
+   if(prior){
+    prior.matches||=p.matches;prior.followed||=p.followed;
+    if(prior.a.id!==p.a.id&&/^(?=.*[0-9])[A-Z0-9-]{8,48}$/.test(id)){
+     if((!prior.title||prior.title==='快递包裹')&&p.title)prior.title=p.title;
+     if(!prior.image_url&&p.image_url)prior.image_url=p.image_url
+    }
+    continue
+   }
    seen.set(id,p)
   }
   unique.push(p)

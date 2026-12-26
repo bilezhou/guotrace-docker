@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.6 · 2026-12-26
+
+- **门店待取**　[反馈 #5](https://github.com/bilezhou/guotrace-docker/issues/5) · 物流写着「已送达」并明确要求到店取件时，即使店名没写「驿站」，也能识别为待取。本人签收、已取件等明确完成记录仍优先。
+- **同一运单的图文**　[反馈 #6](https://github.com/bilezhou/guotrace-docker/issues/6) · 在 Docker 和 HA 的「全部账号」里，同一完整运单可用另一个可见账号补齐缺失的商品名和图片。单独查看账号时保留原始内容。
+- **升级后**　更新 Docker 服务或 HAOS 应用，刷新网页并同步涉及的账号。仅更新 HACS 连接器不会改变物流识别。平台没有提供取件码时可按[补录步骤](https://github.com/bilezhou/guotrace-docker#补录取件码)处理。
+
 ## Docker 版 0.4.5 · 2026-12-24
 
 - **京东网页登录**　[反馈 #4](https://github.com/bilezhou/guotrace-docker/issues/4) · 导入 Cookie 时可以指定电脑网页或手机网页。自动识别遇到同账号两套完整字段时优先电脑网页，账号管理会显示本次使用的入口。字段不完整或账号冲突时提示检查输入。
