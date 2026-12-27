@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.8 · 2026-12-27
+
+- **自有域名与证书**　[反馈 #7](https://github.com/bilezhou/guotrace-docker/issues/7) · Compose 可只读挂载自签或 Let's Encrypt 证书，续期后自动重新加载。Docker 和 HAOS 应用也支持设置反向代理的 HTTPS 地址，保留来源校验。[配置教程](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md)
+- **接入 HA**　通过域名打开网页时，「接入 HA」仍显示原内网地址。独立配置的网页证书更新后，HA 继续使用原内网证书与只读令牌。
+- **升级与下载**　先[更新服务或应用](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)，按需启用域名。仅使用内网 IP 的用户无需改配置。正式版附件只列出安装包、镜像、更新清单和校验文件。
+
 ## Docker 版 0.4.7 · 2026-12-27
 
 - **单件刷新**　菜鸟、淘宝、拼多多在「查看物流」里更新轨迹后，同步更新可确认的状态和取件码。本人签收后清除旧码。京东、丰巢、小米改为「刷新当前账号」，有未保存的备注或补录内容时保留弹窗。

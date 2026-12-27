@@ -18,6 +18,7 @@ services:
       PORT: ${PORT:-18445}
       ADMIN_SHA256: ${ADMIN_SHA256:?Run python setup_local.py first}
       INTERVAL: ${INTERVAL:-30}
+      WEB_ORIGIN: "${WEB_ORIGIN:-}"
     volumes:
       - guotrace_private:/data
     shm_size: 384m

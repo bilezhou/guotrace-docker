@@ -24,6 +24,7 @@ from bridge_api import Bridge, bridge_zip
 from pickup import display_rows, update_ticket
 from updates import Updates, VERSION
 from access import AccessCode
+from web_access import DomainCertificate, authority, same_origin, web_authority
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
@@ -364,9 +365,12 @@ class Manager:
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
 
-def build(manager, digest, host, port):
+def build(manager, digest, host, port, *, ssl_context=None):
     access = AccessCode(manager.store.path, digest)
-    origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
+    allowed = {authority(x, port) for x in (host, '127.0.0.1', 'localhost')}
+    website = web_authority(os.getenv('WEB_ORIGIN', ''))
+    if website:
+        allowed.add(website)
 
     @web.middleware
     async def protect(request, handler):
@@ -401,9 +405,10 @@ def build(manager, digest, host, port):
         return web.FileResponse(ROOT/name)
 
     async def api(request):
-        origin = request.headers.get('Origin','')
-        if (origin not in origins or origin != 'https://' + request.host or
-                request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1'):
+        if not same_origin(request.headers, allowed):
+            return web.json_response({'error':'网页地址不匹配，请核对 WEB_ORIGIN、浏览器端口和代理转发的 Host。'},
+                                     status=403)
+        if request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1':
             raise web.HTTPForbidden()
         data = await request.json()
         if not isinstance(data,dict):
@@ -450,7 +455,10 @@ def build(manager, digest, host, port):
         if active:
             session.touch()
         try:
-            result = web.json_response(await manager.request(action, data, user))
+            payload = await manager.request(action, data, user)
+            if website and action in ('ha_status', 'ha_create', 'ha_revoke'):
+                payload['local_address'] = 'https://' + authority(host, port)
+            result = web.json_response(payload)
         except Exception:
             if action in ('save','frame','check'):
                 flow = manager.flow
@@ -481,6 +489,9 @@ def build(manager, digest, host, port):
                             headers={'Content-Disposition':f'attachment; filename="GuoTrace-Bridge-{VERSION}.zip"'})
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
+    if directory := os.getenv('WEB_TLS_DIR'):
+        cert = DomainCertificate(ssl_context, website, directory)
+        app.cleanup_ctx.append(cert.lifecycle)
     app.cleanup_ctx.append(manager.lifecycle)
     app.router.add_get('/health',health)
     app.router.add_get('/api/v1/parcels',ha_read)
@@ -500,5 +511,10 @@ if __name__=='__main__':
     manager = Manager(os.getenv('GT_DATA','/data'))
     for logger in ('engine','aiohttp.access'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
-    web.run_app(build(manager,digest,host,port),host='0.0.0.0',port=8443,
-                access_log=None,ssl_context=tls(manager.store.path,host),shutdown_timeout=20)
+    context = tls(manager.store.path, host)
+    try:
+        app = build(manager, digest, host, port, ssl_context=context)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    web.run_app(app, host='0.0.0.0', port=8443,
+                access_log=None, ssl_context=context, shutdown_timeout=20)

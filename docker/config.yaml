@@ -1,6 +1,6 @@
 name: 裹迹 Docker
 slug: guotrace
-version: "0.4.7"
+version: "0.4.8"
 description: 多账号快递查询、地图和取件提醒，可搭配裹迹 Docker 只读连接器。
 url: https://github.com/bilezhou/guotrace-docker/blob/main/docker/DOCS.md
 stage: experimental
@@ -25,4 +25,5 @@ schema:
   lan_ip: str
   admin_password: password
   web_port: int(1024,65535)
+  web_origin: str?
   interval_minutes: int(15,1440)

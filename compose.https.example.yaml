@@ -1,0 +1,13 @@
+# 仅在裹迹直接提供域名证书时使用。按 HTTPS.md 配置，保留原项目和数据卷。
+services:
+  guotrace:
+    environment:
+      WEB_ORIGIN: "${WEB_ORIGIN:?Set WEB_ORIGIN in .env}"
+      WEB_TLS_DIR: /run/guotrace-tls
+    volumes:
+      - type: bind
+        source: "${WEB_TLS_HOST_DIR:?Set WEB_TLS_HOST_DIR in .env}"
+        target: /run/guotrace-tls
+        read_only: true
+        bind:
+          create_host_path: false

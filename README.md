@@ -7,6 +7,7 @@
 | 我想做什么 | 从哪开始 |
 | --- | --- |
 | 在 NAS 或 Linux 主机上查件 | [下载正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，按[首次安装](#安装)启动 |
+| 想用自己的域名或证书 | [配置内网 HTTPS 直连或反向代理](HTTPS.md) |
 | 从旧 HAOS 应用换到新仓库 | [保留旧应用，给新实例新增 HA 条目](UPDATING.md#haos-应用) |
 | 从原仓库的 Compose 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
 | 已经有裹迹 Docker，给 HA 装连接器 | [添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，然后[配置只读令牌](#接入说明) |
@@ -56,6 +57,8 @@ docker compose logs --tail 20 guotrace
 ```
 
 记下第一条命令显示的一次性管理访问码。第二条命令会选择镜像、校验文件、启动服务并核对版本。GitHub 下载受限时也可[本地构建](UPDATING.md#本地构建)。首次安装后，按需运行 `python3 auto_update.py --enable` 开启[主机定时更新](UPDATING.md#开启定时更新)。
+
+已有自签或 Let's Encrypt 证书时，可选用[域名访问](HTTPS.md)。HA 连接器仍走内网 IP。
 
 ### 2. 添加第一个账号
 

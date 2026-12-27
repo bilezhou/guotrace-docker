@@ -6,14 +6,13 @@ import json
 from pathlib import Path
 import re
 import secrets
-import ssl
 import time
 import zipfile
 from urllib.parse import urlsplit
 
 from engine.models import _parse_event_time
 from pickup import display_rows
-from vault import replace
+from vault import certificate_pin, replace
 
 HISTORY_DAYS = (0, 3, 7, 14, 30, -1)
 ACTIVE = ('ready_for_pickup', 'in_transit', 'out_for_delivery', 'pending_shipment', 'exception')
@@ -154,8 +153,7 @@ class Bridge:
     def issue(self, details, *, full_tracking=False, completed_days=14):
         if type(completed_days) is not int or completed_days not in HISTORY_DAYS:
             raise ValueError('Invalid HA history window')
-        cert = (self.path.parent / 'local.crt').read_text('ascii')
-        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
+        pin = certificate_pin(self.path.parent / 'local.crt')
         key = 'gt1.' + pin + '.' + secrets.token_urlsafe(32)
         self._save({'digest':hashlib.sha256(key.encode()).hexdigest(), 'created':int(time.time()),
                     'details':details is True, 'completed_days':completed_days,

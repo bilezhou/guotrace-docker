@@ -11,3 +11,5 @@ access*.txt
 *.zip
 .venv/
 *.log
+compose.override.yaml
+*.crt

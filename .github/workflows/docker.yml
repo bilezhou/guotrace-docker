@@ -77,6 +77,7 @@ jobs:
           docker image save "$tag" | gzip -1 > "guotrace-$ARCH.tar.gz"
           python3 tools/upgrade_smoke.py "$version" "guotrace-$ARCH.tar.gz"
           docker compose exec -T guotrace python -c 'from bridge_api import bridge_zip; import io, zipfile; z = zipfile.ZipFile(io.BytesIO(bridge_zip())); assert z.read("custom_components/guotrace_bridge/frontend/guotrace-card.js")'
+          bash docker/tests/domain_smoke.sh
       - name: HAOS app with persistent test volume
         working-directory: docker
         run: bash tests/supervisor_smoke.sh
@@ -129,7 +130,8 @@ jobs:
           [[ "$(printf '%s\n' "$previous" "v$version" | sort -V | tail -1)" == "v$version" ]]
           git archive --format zip --prefix guotrace-docker/ --output assets/guotrace-docker.zip HEAD
           python3 tools/release_feed.py assets "$version"
-          (cd assets && sha256sum guotrace-{amd64,arm64}.tar.gz guotrace-docker.zip ha-bridge.zip guotrace-release.json > SHA256SUMS)
+          files=(assets/guotrace-{amd64,arm64}.tar.gz assets/{guotrace-docker.zip,ha-bridge.zip,guotrace-release.json})
+          (cd assets && sha256sum "${files[@]#assets/}" > SHA256SUMS)
           python3 tools/release_notes.py "$version" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$version" assets/* --target "$GITHUB_SHA" --title "裹迹 Docker v$version" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release create "v$version" "${files[@]}" assets/SHA256SUMS --target "$GITHUB_SHA" --title "裹迹 Docker v$version" --notes-file "$RUNNER_TEMP/notes.md" --latest
           git push origin HEAD:refs/heads/stable

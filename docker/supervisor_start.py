@@ -21,8 +21,14 @@ def options_env(options):
     interval = options.get("interval_minutes", 30)
     if type(port) is not int or not 1024 <= port <= 65535 or type(interval) is not int or not 15 <= interval <= 1440:
         raise ValueError
-    return {"BIND_IP":str(host), "PORT":str(port), "INTERVAL":str(interval),
-            "ADMIN_SHA256":hashlib.sha256(password.encode()).hexdigest()}
+    env = {"BIND_IP":str(host), "PORT":str(port), "INTERVAL":str(interval),
+           "ADMIN_SHA256":hashlib.sha256(password.encode()).hexdigest()}
+    origin = options.get("web_origin", "")
+    if not isinstance(origin, str):
+        raise ValueError
+    if origin:
+        env["WEB_ORIGIN"] = origin
+    return env
 
 
 def supervisor_env():

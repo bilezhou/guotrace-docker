@@ -234,6 +234,7 @@ async def fixture():
     from engine.models import TrackingEvent
     from server import Manager, build
     from vault import tls
+    from domain_fixture import certificate
     with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as other:
         m=Manager(temp)
         m.store.put("demo",dict(id="demo", name="本地样例", site="jd", last=1234,
@@ -242,12 +243,19 @@ async def fixture():
             route_cities=["上海","杭州"],timeline=[{"text":"到达杭州市"},{"text":"到达苏州市"},
                 {"text":"到达上海市，联系PRIVATE"}])]))
         await m.request('ticket',{'id':'demo','parcel':'test','code':'DEMO-123','station':'模拟驿站'},'fixture')
-        runner=web.AppRunner(build(m,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
+        context = tls(Path(temp),"127.0.0.1")
+        token = m.bridge.issue(True,full_tracking=True,completed_days=30)["key"]
+        certs = Path(temp)/"web"
+        certs.mkdir()
+        certificate(certs,"parcel.example.test")
+        with patch.dict(os.environ, WEB_ORIGIN="https://parcel.example.test",WEB_TLS_DIR=str(certs)):
+            runner=web.AppRunner(build(m,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445,
+                                       ssl_context=context))
         await runner.setup()
-        await web.TCPSite(runner,"127.0.0.1",0,ssl_context=tls(Path(temp),"127.0.0.1")).start()
+        await web.TCPSite(runner,"127.0.0.1",0,ssl_context=context).start()
         second=None
         try:
-            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True,full_tracking=True,completed_days=30)["key"]}
+            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":token}
             fresh=Manager(other)
             fresh.store.put("demo",dict(id="demo",name="新实例",site="cainiao",last=1234,
                 enabled=False, state="ok", creds={"cookie":"unb=demo; cookie2=test"},

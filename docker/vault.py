@@ -43,6 +43,11 @@ class Vault:
         self.accounts = next_state
 
 
+def certificate_pin(crt):
+    """The first certificate is the served leaf, even when a chain is present."""
+    return x509.load_pem_x509_certificate(crt.read_bytes()).fingerprint(hashes.SHA256()).hex()
+
+
 def tls(path, host):
     crt, key = path / "local.crt", path / "local.key"
     ips = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address(host)}
@@ -60,7 +65,7 @@ def tls(path, host):
         replace(key, private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                            serialization.NoEncryption()))
         replace(crt, cert.public_bytes(serialization.Encoding.PEM))
-    print("GuoTrace HTTPS SHA256", x509.load_pem_x509_certificate(crt.read_bytes()).fingerprint(hashes.SHA256()).hex())
+    print("GuoTrace HTTPS SHA256", certificate_pin(crt))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(crt, key)

@@ -1,5 +1,5 @@
 """Exercise the local HTTPS UI with synthetic data only. No provider is contacted."""
-import asyncio, hashlib, ssl, sys, tempfile, os, secrets
+import asyncio, hashlib, ssl, sys, tempfile, os, secrets, socket
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -11,6 +11,53 @@ from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
 from server import Manager, build
 from carrier import serialize
 from vault import tls
+
+async def domain_login(browser):
+    from domain_fixture import certificate
+    with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+        key = secrets.token_urlsafe(24)
+        m = Manager(temp)
+        path = Path(temp)
+        context = tls(path, "127.0.0.1")
+        origin = f"https://parcel.localhost:{port}"
+        local = f"https://127.0.0.1:{port}"
+        web_certs = path / "website"
+        web_certs.mkdir()
+        certificate(web_certs, "parcel.localhost")
+        with patch.dict(os.environ, WEB_ORIGIN=origin, WEB_TLS_DIR=str(web_certs)):
+            app = build(m, hashlib.sha256(key.encode()).hexdigest(), "127.0.0.1", port, ssl_context=context)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.SockSite(runner, sock, ssl_context=context).start()
+            page = await browser.new_page(ignore_https_errors=True,viewport={"width":360,"height":785},locale="zh-CN")
+            page.set_default_timeout(6000)
+            try:
+                await page.goto(origin+"/#bridge")
+                await page.fill("#password",key)
+                await page.click("#unlock button[type=submit]")
+                await expect(page.locator("#haAddress")).to_have_value(local)
+                await expect(page.locator("#haLocalHint")).to_contain_text("内网")
+                assert await page.evaluate("document.querySelector('#content').scrollWidth<=document.querySelector('#content').clientWidth+1")
+                if os.getenv("GT_SCREEN"):
+                    await page.screenshot(path=str(Path(os.environ["GT_SCREEN"])/"domain-mobile.png"))
+                await page.click("#haCreate")
+                await page.wait_for_selector("#haKey")
+                await expect(page.locator("#haAddress")).to_have_value(local)
+                assert (await page.locator("#haKey").input_value()).split(".")[1] == hashlib.sha256(
+                    ssl.PEM_cert_to_DER_cert((path/"local.crt").read_text("ascii"))).hexdigest()
+                await page.goto(f"https://other.localhost:{port}/")
+                await page.fill("#password",key)
+                await page.click("#unlock button[type=submit]")
+                await expect(page.locator("#toast")).to_contain_text("WEB_ORIGIN")
+                assert len(m.sessions)==1
+            finally:
+                await page.close()
+        finally:
+            await runner.cleanup()
+
 
 async def check():
     with tempfile.TemporaryDirectory() as temp:
@@ -429,6 +476,7 @@ async def check():
             await page.wait_for_selector('#gate')
             await expect(page.locator('#modal')).not_to_be_visible()
             assert not errors,errors
+            await domain_login(browser)
             await browser.close()
         await runner.cleanup()
         print('UI smoke passed')

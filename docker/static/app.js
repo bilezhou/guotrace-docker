@@ -591,6 +591,8 @@ function bridgePanel(info){
   '<p>已有连接器只需备份并覆盖原目录，无需重新生成令牌。开启「版本更新 → 每天自动检查一次」后，HA 的「连接器更新」实体也能提示新版本。</p>'+
   '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
   '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。</p>'+
+  (info.local_address?'<p id="haLocalHint" class="fine">网页使用自定义域名，HA 仍请填写内网直连地址。网页证书续期后，原只读令牌仍可用。'+
+    (info.local_address.startsWith('https://127.')?' 当前只绑定本机，跨设备接入请先设置局域网 IP。':'')+'</p>':'')+
   '<label>Docker 地址<input id="haAddress" readonly></label>'+
   (info.active?'<p>已有令牌 · '+(info.full_tracking?'含明细和完整运单号':info.details?'含明细，运单脱敏':'仅状态和数量')+' · '+history+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
   (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+
@@ -602,7 +604,7 @@ function bridgePanel(info){
   '<div class="bridge-buttons">'+(info.key?'<button id="haCopy" class="primary">复制令牌</button>':'')+
   '<button id="haCreate" '+(!info.key?'class="primary"':'')+'>'+(info.active?'重新生成':'生成只读令牌')+'</button>'+
   (info.active?'<button class="danger" id="haRevoke">撤销</button>':'')+'</div>');
- $('#haAddress').value=location.origin;
+ $('#haAddress').value=info.local_address||location.origin;
  const details=$('#haDetails'),tracking=$('#haTracking');
  function syncScope(){
   tracking.disabled=!details.checked;

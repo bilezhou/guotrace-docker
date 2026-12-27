@@ -10,6 +10,7 @@ python - "$temp/options.json" <<'PY'
 import json, secrets, sys
 from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps(dict(lan_ip="192.168.1.20",web_port=18446,
+                                            web_origin="https://parcel.example.test",
                                             admin_password=secrets.token_urlsafe(24))))
 PY
 docker cp "$temp/options.json" "$container:/data/options.json"
@@ -38,6 +39,8 @@ def call(name, payload):
 assert call("unlock",{"key":json.loads((temp/"options.json").read_bytes())["admin_password"]})["ok"]
 info = call("list",{})["updates"]
 assert info["supervisor"] and not info["auto"] and info["current"] == version
+headers.update(Host="parcel.example.test", Origin="https://parcel.example.test")
+assert call("ha_status", {})["local_address"] == "https://192.168.1.20:18446"
 PY
   docker exec -i "$container" python - <<'PY'
 from pathlib import Path
