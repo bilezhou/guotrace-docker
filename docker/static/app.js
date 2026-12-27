@@ -328,7 +328,12 @@ function detail(p){
   await api('watch',{...params,value:value==='auto'?null:value==='yes'});
   await update();toast('关注设置已保存')
  },e.currentTarget);
- $('#saveNote').onclick=e=>run(async()=>{await api('note',{...params,text:$('#note').value});toast('备注已保存');await update()},e.currentTarget);
+ $('#saveNote').onclick=e=>run(async()=>{
+  const input=$('#note'),text=input.value;
+  await api('note',{...params,text});
+  input.defaultValue=text;
+  toast('备注已保存');await update()
+ },e.currentTarget);
  $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
  const track=$('#track');
  if(track)track.onclick=()=>run(async()=>{
@@ -337,7 +342,10 @@ function detail(p){
   try{
    if(!single){
     await sync(params.id);
-    if(track.isConnected)modal.close();
+    if(!track.isConnected||!modal.open)return;
+    const editing=Array.from(content.querySelectorAll('input')).some(input=>input.value!==input.defaultValue);
+    if(editing)toast('已开始同步，保留了未保存的输入。保存后可在列表查看最新状态。');
+    else modal.close();
     return
    }
    await api('timeline',params);
