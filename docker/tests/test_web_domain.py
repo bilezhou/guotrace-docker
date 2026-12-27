@@ -101,7 +101,15 @@ class WebDomain(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, "WEB_ORIGIN"):
                     build(self.manager, self.digest, LAN, 18445)
 
+    def local_chain(self, name):
+        chain = certificate(self.path, name)
+        (self.path/"fullchain.pem").rename(self.path/"local.crt")
+        (self.path/"privkey.pem").rename(self.path/"local.key")
+        return chain
+
     async def test_domain_cert_selects_only_configured_names_and_protects_all_during_rotation(self):
+        fallback = "unlisted.example.test"
+        fallback_ca, _ = self.local_chain(fallback)
         context = tls(self.path, LAN)
         names = (DOMAIN, "mirror.example.test")
         origins = ",".join("https://"+name for name in names)
@@ -112,10 +120,10 @@ class WebDomain(IsolatedAsyncioTestCase):
             app = build(self.manager, self.digest, LAN, 18445, ssl_context=context)
         server = TestServer(app)
         self.addAsyncCleanup(server.close)
-        client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        client.load_verify_locations(cadata=ca.decode("ascii"))
 
-        async def connect(name):
+        async def connect(name, trust=ca):
+            client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            client.load_verify_locations(cadata=trust.decode("ascii"))
             _, writer = await asyncio.open_connection(server.host, server.port, ssl=client, server_hostname=name)
             writer.close()
             await writer.wait_closed()
@@ -124,9 +132,8 @@ class WebDomain(IsolatedAsyncioTestCase):
             await server.start_server(ssl=context)
             for name in names:
                 await connect(name)
-            # The wildcard cert must not be selected for an unlisted SNI.
-            with self.assertRaises(ssl.SSLCertVerificationError):
-                await connect("unlisted.example.test")
+            # Both certs cover this hostname. Only the independent LAN chain is trusted here.
+            await connect(fallback, fallback_ca)
             with self.assertLogs("web_access",level="WARNING") as log:
                 certificate(keys, DOMAIN)  # Renewing a cert covering only the first hostname must fail.
                 for _ in range(60):
@@ -229,8 +236,6 @@ class WebDomain(IsolatedAsyncioTestCase):
         self.assertEqual([(self.path/n).read_bytes() for n in ("local.crt","local.key")],saved)
 
     def test_existing_pem_chain_in_local_crt_pins_the_leaf(self):
-        _, leaf = certificate(self.path, DOMAIN)
-        (self.path/"fullchain.pem").rename(self.path/"local.crt")
-        (self.path/"privkey.pem").rename(self.path/"local.key")
+        _, leaf = self.local_chain(DOMAIN)
         tls(self.path,LAN)
         self.assertEqual(self.manager.bridge.issue(True)["key"].split(".")[1],leaf)
