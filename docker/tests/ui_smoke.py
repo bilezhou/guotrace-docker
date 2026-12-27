@@ -15,18 +15,26 @@ from vault import tls
 async def domain_login(browser):
     from domain_fixture import certificate
     with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
-        sock.bind(("127.0.0.1",0))
-        port = sock.getsockname()[1]
+        # A Windows kernel-assigned port can be browser-blocked (e.g. 4045).
+        for attempt in range(8):
+            port = 49152 + secrets.randbelow(16384)
+            try:
+                sock.bind(("127.0.0.1",port))
+                break
+            except OSError:
+                if attempt == 7:
+                    raise
         key = secrets.token_urlsafe(24)
         m = Manager(temp)
         path = Path(temp)
         context = tls(path, "127.0.0.1")
         origin = f"https://parcel.localhost:{port}"
+        mirror = f"https://mirror.localhost:{port}"
         local = f"https://127.0.0.1:{port}"
         web_certs = path / "website"
         web_certs.mkdir()
-        certificate(web_certs, "parcel.localhost")
-        with patch.dict(os.environ, WEB_ORIGIN=origin, WEB_TLS_DIR=str(web_certs)):
+        certificate(web_certs, "parcel.localhost", "mirror.localhost")
+        with patch.dict(os.environ, WEB_ORIGIN=origin+","+mirror, WEB_TLS_DIR=str(web_certs)):
             app = build(m, hashlib.sha256(key.encode()).hexdigest(), "127.0.0.1", port, ssl_context=context)
         runner = web.AppRunner(app)
         await runner.setup()
@@ -48,11 +56,19 @@ async def domain_login(browser):
                 await expect(page.locator("#haAddress")).to_have_value(local)
                 assert (await page.locator("#haKey").input_value()).split(".")[1] == hashlib.sha256(
                     ssl.PEM_cert_to_DER_cert((path/"local.crt").read_text("ascii"))).hexdigest()
+                # The original browser cookie is scoped to its own host.
+                await page.goto(mirror+"/#bridge")
+                await expect(page.locator("#password")).to_be_visible()
+                assert not await page.context.cookies([mirror])
+                await page.fill("#password",key)
+                await page.click("#unlock button[type=submit]")
+                await expect(page.locator("#haAddress")).to_have_value(local)
+                await expect(page.locator("#haRevoke")).to_be_visible()
                 await page.goto(f"https://other.localhost:{port}/")
                 await page.fill("#password",key)
                 await page.click("#unlock button[type=submit]")
                 await expect(page.locator("#toast")).to_contain_text("WEB_ORIGIN")
-                assert len(m.sessions)==1
+                assert len(m.sessions)==2
             finally:
                 await page.close()
         finally:

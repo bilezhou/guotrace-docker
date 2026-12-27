@@ -31,7 +31,7 @@ https://github.com/bilezhou/guotrace-docker
 | `lan_ip` | HA 主机的固定局域网 IPv4，例如 `192.168.1.20`，不带协议和端口。支持 10、172.16 至 172.31、192.168 私网地址段。 |
 | `admin_password` | 自行生成 16 至 128 位的随机管理访问码，首尾不留空格。请单独保存，不要复用 HA 或电商账号密码。 |
 | `web_port` | 默认 `18445`，须与「网络」中容器端口 8443 对应的主机端口一致。如冲突，两处一起改。 |
-| `web_origin` | 可选。由内网反向代理提供 HTTPS 时，填写浏览器使用的完整地址，例如 `https://parcel.example.com`。[代理配置与证书校验](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md#方式二-反向代理) |
+| `web_origin` | 可选。由内网反向代理提供 HTTPS 时，填写浏览器使用的完整地址，例如 `https://parcel.example.com`。多个地址用英文逗号分隔，每项均填 `https://` 和实际使用的域名与端口。[代理配置与证书校验](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md#方式二-反向代理) |
 | `interval_minutes` | 自动同步间隔，默认 30 分钟，可选 15 至 1440。 |
 
 1. 启动应用，打开日志，找到 `GuoTrace HTTPS SHA256` 证书指纹。

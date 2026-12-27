@@ -1,4 +1,4 @@
-"""One explicit HTTPS website in addition to the original LAN endpoint."""
+"""Explicit HTTPS origins in addition to the original LAN endpoint."""
 import asyncio
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -21,10 +21,14 @@ def authority(host, port):
     return host if str(port) == "443" else f"{host}:{port}"
 
 
-def web_authority(value):
-    """Accept a single DNS origin, not a path, host pattern or list of suffixes."""
+def web_authorities(value):
+    """Reject the entire list on a typo. Never infer additional ports or subdomains."""
     if not value:
-        return ""
+        return set()
+    return {_web_authority(item.strip(" ")) for item in value.split(",")}
+
+
+def _web_authority(value):
     match = re.fullmatch(r"https://([a-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?/?",
                          value, re.IGNORECASE | re.ASCII)
     if match:
@@ -33,7 +37,7 @@ def web_authority(value):
         if (port <= 65535 and len(labels) > 1 and labels[-1][0:1].isalpha()
                 and all(_LABEL.fullmatch(part) for part in labels)):
             return authority(host, port)
-    raise ValueError("WEB_ORIGIN 请填写一个完整的 HTTPS 域名，可带端口，不能含通配符或路径。")
+    raise ValueError("WEB_ORIGIN 请填写完整 HTTPS 地址，多个用英文逗号分隔，不要留空项或包含通配符、路径。")
 
 
 def same_origin(headers, allowed):
@@ -56,10 +60,10 @@ def same_origin(headers, allowed):
 class DomainCertificate:
     """Serve a separate certificate only for the configured DNS name, leaving HA's pin intact."""
 
-    def __init__(self, local, address, directory):
-        if not address or not Path(directory).is_absolute() or local is None:
+    def __init__(self, local, addresses, directory):
+        if not addresses or not Path(directory).is_absolute() or local is None:
             raise ValueError("WEB_TLS_DIR 需要绝对路径和有效的 WEB_ORIGIN。")
-        self.name = address.partition(":")[0]
+        self.names = {address.partition(":")[0] for address in addresses}
         self.chain = Path(directory) / "fullchain.pem"
         self.key = Path(directory) / "privkey.pem"
         self.stamp = None
@@ -70,7 +74,7 @@ class DomainCertificate:
         local.sni_callback = self.select
 
     def select(self, connection, name, _context):
-        if name and name.lower() == self.name:
+        if name and name.lower() in self.names:
             connection.context = self.context
 
     def files(self):
@@ -92,11 +96,11 @@ class DomainCertificate:
         except x509.ExtensionNotFound as error:
             raise ValueError("Missing subjectAltName") from error
         # A wildcard in a certificate covers only one label, never another allowed origin.
-        names = {self.name}
-        if self.name.count(".") >= 2:
-            names.add("*." + self.name.partition(".")[2])
-        if not any(item.lower() in names for item in san.get_values_for_type(x509.DNSName)):
-            raise ValueError("Certificate name does not match WEB_ORIGIN")
+        covered = {item.lower() for item in san.get_values_for_type(x509.DNSName)}
+        for name in self.names:
+            wildcard = "*." + name.partition(".")[2]
+            if name not in covered and (name.count(".") < 2 or wildcard not in covered):
+                raise ValueError("Certificate must cover every name in WEB_ORIGIN")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(self.chain, self.key, password=b"")

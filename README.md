@@ -58,7 +58,7 @@ docker compose logs --tail 20 guotrace
 
 记下第一条命令显示的一次性管理访问码。第二条命令会选择镜像、校验文件、启动服务并核对版本。GitHub 下载受限时也可[本地构建](UPDATING.md#本地构建)。首次安装后，按需运行 `python3 auto_update.py --enable` 开启[主机定时更新](UPDATING.md#开启定时更新)。
 
-已有自签或 Let's Encrypt 证书时，可选用[域名访问](HTTPS.md)。HA 连接器仍走内网 IP。
+已有自签或 Let's Encrypt 证书时，可选用[域名访问](HTTPS.md)。同时用直连和反向代理时，可[分别填写两个地址](HTTPS.md#同时使用多个地址)。HA 连接器仍走内网 IP。
 
 ### 2. 添加第一个账号
 

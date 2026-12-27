@@ -24,7 +24,7 @@ from bridge_api import Bridge, bridge_zip
 from pickup import display_rows, update_ticket
 from updates import Updates, VERSION
 from access import AccessCode
-from web_access import DomainCertificate, authority, same_origin, web_authority
+from web_access import DomainCertificate, authority, same_origin, web_authorities
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
@@ -368,9 +368,8 @@ class Manager:
 def build(manager, digest, host, port, *, ssl_context=None):
     access = AccessCode(manager.store.path, digest)
     allowed = {authority(x, port) for x in (host, '127.0.0.1', 'localhost')}
-    website = web_authority(os.getenv('WEB_ORIGIN', ''))
-    if website:
-        allowed.add(website)
+    websites = web_authorities(os.getenv('WEB_ORIGIN', ''))
+    allowed.update(websites)
 
     @web.middleware
     async def protect(request, handler):
@@ -456,7 +455,7 @@ def build(manager, digest, host, port, *, ssl_context=None):
             session.touch()
         try:
             payload = await manager.request(action, data, user)
-            if website and action in ('ha_status', 'ha_create', 'ha_revoke'):
+            if websites and action in ('ha_status', 'ha_create', 'ha_revoke'):
                 payload['local_address'] = 'https://' + authority(host, port)
             result = web.json_response(payload)
         except Exception:
@@ -490,7 +489,7 @@ def build(manager, digest, host, port, *, ssl_context=None):
 
     app = web.Application(client_max_size=120000,middlewares=[protect])
     if directory := os.getenv('WEB_TLS_DIR'):
-        cert = DomainCertificate(ssl_context, website, directory)
+        cert = DomainCertificate(ssl_context, websites, directory)
         app.cleanup_ctx.append(cert.lifecycle)
     app.cleanup_ctx.append(manager.lifecycle)
     app.router.add_get('/health',health)

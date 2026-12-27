@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.9 · 2026-12-27
+
+- **多个访问地址**　感谢 [PR #8](https://github.com/bilezhou/guotrace-docker/pull/8) 提出的多域名方案。Docker 和 HAOS 应用可同时配置多个 HTTPS 域名或端口，例如内网直连和反向代理。[填写示例](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md#同时使用多个地址)
+- **证书与 HA**　直连时检查同一张证书是否覆盖全部已列域名。续期遗漏某个域名时保留上次可用证书。内网证书与 HA 只读令牌保持不变。
+- **升级方法**　[升级 Docker 服务或 HAOS 应用](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)。仅使用内网 IP 或已配置单个地址时无需修改配置。
+
 ## Docker 版 0.4.8 · 2026-12-27
 
 - **自有域名与证书**　[反馈 #7](https://github.com/bilezhou/guotrace-docker/issues/7) · Compose 可只读挂载自签或 Let's Encrypt 证书，续期后自动重新加载。Docker 和 HAOS 应用也支持设置反向代理的 HTTPS 地址，保留来源校验。[配置教程](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md)

@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 
-def certificate(directory, name, expired=False):
+def certificate(directory, name, *aliases, expired=False):
     """A temporary issuer and test-only PEM chain. No network or system trust changes."""
     now = datetime.now(timezone.utc)
     issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "GuoTrace Test CA")])
@@ -21,7 +21,7 @@ def certificate(directory, name, expired=False):
     leaf = (base.subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,name)]))
             .public_key(key.public_key()).serial_number(2)
             .not_valid_after(now+timedelta(days=-1 if expired else 1))
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]),critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in (name, *aliases)]),critical=False)
             .sign(ca_key,hashes.SHA256()))
     pem = serialization.Encoding.PEM
     root = ca.public_bytes(pem)

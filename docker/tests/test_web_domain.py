@@ -83,6 +83,62 @@ class WebDomain(IsolatedAsyncioTestCase):
         self.assertEqual((await self.request(client,DOMAIN,"https://"+DOMAIN)).status, 403)
         self.assertEqual((await self.request(client,LAN,"https://"+LAN)).status, 200)
 
+    async def test_multiple_addresses_require_matching_host_and_port(self):
+        explicit = [DOMAIN, DOMAIN+":18445", "backup.home.arpa:9443"]
+        client = await self.client("https://"+DOMAIN+":443, https://"+DOMAIN+":18445/, https://BACKUP.home.arpa:9443")
+        for host in explicit:
+            for origin in explicit:
+                with self.subTest(host=host, origin=origin):
+                    response = await self.request(client, host, "https://"+origin)
+                    self.assertEqual(response.status, 200 if host == origin else 403)
+        for other in ("backup.home.arpa", "backup.home.arpa:18445", DOMAIN+":9443"):
+            self.assertEqual((await self.request(client, other, "https://"+other)).status, 403)
+
+    def test_invalid_address_in_list_invalidates_entire_configuration(self):
+        for bad in ("", "http://bad.example.com", "https://*.example.test", "https://a.test:0443",
+                    "https://a.test/path", "https://a.test\n", "https://a.test,,https://b.test"):
+            with self.subTest(bad=bad), patch.dict(os.environ, WEB_ORIGIN="https://"+DOMAIN+", "+bad):
+                with self.assertRaisesRegex(ValueError, "WEB_ORIGIN"):
+                    build(self.manager, self.digest, LAN, 18445)
+
+    async def test_domain_cert_selects_only_configured_names_and_protects_all_during_rotation(self):
+        context = tls(self.path, LAN)
+        names = (DOMAIN, "mirror.example.test")
+        origins = ",".join("https://"+name for name in names)
+        keys = self.path/"web"
+        keys.mkdir()
+        ca, _ = certificate(keys, "*.example.test")
+        with patch.dict(os.environ, WEB_ORIGIN=origins, WEB_TLS_DIR=str(keys)):
+            app = build(self.manager, self.digest, LAN, 18445, ssl_context=context)
+        server = TestServer(app)
+        self.addAsyncCleanup(server.close)
+        client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        client.load_verify_locations(cadata=ca.decode("ascii"))
+
+        async def connect(name):
+            _, writer = await asyncio.open_connection(server.host, server.port, ssl=client, server_hostname=name)
+            writer.close()
+            await writer.wait_closed()
+
+        with patch("web_access.CHECK_SECONDS", 0.05):
+            await server.start_server(ssl=context)
+            for name in names:
+                await connect(name)
+            # The wildcard cert must not be selected for an unlisted SNI.
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                await connect("unlisted.example.test")
+            with self.assertLogs("web_access",level="WARNING") as log:
+                certificate(keys, DOMAIN)  # Renewing a cert covering only the first hostname must fail.
+                for _ in range(60):
+                    await asyncio.sleep(.05)
+                    if log.output:
+                        break
+            for name in names:
+                await connect(name)
+        with patch.dict(os.environ, WEB_ORIGIN=origins, WEB_TLS_DIR=str(keys)):
+            with self.assertRaisesRegex(ValueError, "WEB_TLS_DIR"):
+                build(self.manager, self.digest, LAN, 18445, ssl_context=context)
+
     def test_invalid_address_configuration(self):
         for bad in ("*", "https://*.test", "http://parcel.example.test", "https://example.test/path",
                     "https://example.test?key", "https://a@b.example", "https://127.0.0.1:80",
