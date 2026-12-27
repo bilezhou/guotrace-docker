@@ -1,9 +1,12 @@
 """Map coverage using fictional scans, without provider network access."""
+import asyncio
 import json
+import tempfile
+from pathlib import Path
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 
-from bridge_api import city_route
+from bridge_api import Bridge, city_route
 from carrier import read_account
 from engine.api import CainiaoClient, CainiaoRateLimitError, CainiaoTokenError
 from engine.models import TrackingEvent
@@ -44,11 +47,14 @@ class Backfill(IsolatedAsyncioTestCase):
                     for i in range(active+closed)]
         self.calls = []
         self.errors = {}
+        self.stalled = set()
         self.response = {"data":{"packages":packages, "totalPage":1}}
 
         async def detail(client, number):
             i = int(number[-3:])
             self.calls.append(i)
+            if i in self.stalled:
+                await asyncio.Event().wait()
             if i in self.errors:
                 raise self.errors[i]
             return dict(mail_no=number, pickup_code="NOT-A-TICKET", raw_status="待取件",
@@ -88,6 +94,61 @@ class Backfill(IsolatedAsyncioTestCase):
         account = await read_account(account)
         self.assertEqual(self.calls, [8, 9, 10])
         self.assertFalse(account["rows"][0]["timeline"])
+
+    async def test_slow_history_does_not_block_other_parcels_after_restart(self):
+        self.setup_feed()
+        for site in ("cainiao", "taobao"):
+            self.stalled.add(1)
+            account = self.account(site)
+            for cycle, expected in enumerate(([0, 1], [0, 2, 3], [0, 4, 1], [0])):
+                self.calls.clear()
+                if cycle == 2:
+                    self.stalled.clear()
+                # Exercise real cancellation of the optional pass without waiting 12 seconds.
+                with patch("carrier.asyncio", wraps=asyncio) as runtime:
+                    runtime.timeout.side_effect = asyncio.timeout if cycle else lambda _: asyncio.timeout(0)
+                    account = await read_account(json.loads(json.dumps(account)))
+                self.assertEqual(self.calls, expected)
+                self.assertEqual(account["state"], "ok")
+                self.assertEqual(account["rows"][0]["canonical_status"], "in_transit")
+                for row in account["rows"][1:]:
+                    self.assertEqual(row["canonical_status"], "delivered")
+                    self.assertFalse(row["pickup_code"])
+            self.assertEqual(len(account["map_checked"]), 4)
+            self.assertTrue(all(row["route_cities"] for row in account["rows"]))
+
+    async def test_timeout_keeps_progress_and_skips_hidden_resume_target(self):
+        self.setup_feed(1, 5)
+        self.errors[2] = TimeoutError()
+        account = await read_account(self.account())
+        self.assertEqual(self.calls, [0, 1, 2])
+        self.assertEqual(account["map_checked"], [account["rows"][1]["parcel_id"]])
+        account["hidden"] = [account["rows"][3]["parcel_id"]]
+        self.calls.clear()
+        account = await read_account(account)
+        self.assertEqual(self.calls, [0, 4, 5])
+        self.assertFalse(account["rows"][3]["timeline"])
+        self.errors.clear()
+        self.calls.clear()
+        account = await read_account(account)
+        self.assertEqual(self.calls, [0, 2])
+        self.assertEqual(len(account["map_checked"]), 4)
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = Bridge(Path(directory))
+            bridge.state = dict(instance="demo", digest="test", details=True, completed_days=-1)
+            exported = bridge.snapshot({account["id"]: account})
+        history = [row for row in exported["items"] if row["group"] == "done"]
+        self.assertEqual(len(history), 4)
+        self.assertTrue(all(row["route_cities"] == ["上海", "苏州"] for row in history))
+        self.assertNotIn("map_after", json.dumps(exported))
+        self.assertNotIn("NOT-A-TICKET", json.dumps(exported))
+
+    async def test_outer_cancellation_is_not_a_history_timeout(self):
+        self.setup_feed()
+        self.errors[1] = asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            await read_account(self.account())
+        self.assertEqual(self.calls, [0, 1])
 
     async def test_backfill_stops_after_limits(self):
         self.setup_feed()

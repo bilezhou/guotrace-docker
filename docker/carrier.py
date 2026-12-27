@@ -121,39 +121,47 @@ DETAIL_LIMIT = 6
 MAP_FIELDS = ('origin_city', 'destination_city', 'route_cities')
 
 
-async def backfill_history(client, account, rows, remaining):
-    """Use spare detail slots on this account only, never overwrite delivery state."""
+async def backfill_history(client, account, rows, remaining, budget):
+    """Rotate within this account's spare slots, without changing delivery state."""
     done = {row['parcel_id'] for row in rows if row['canonical_status'] in ('delivered', 'picked_up')}
     checked = done.intersection(account.get('map_checked', ()))
+    cursor = account.get('map_after', '')
     if remaining <= 0 or account.get('import_hidden'):
-        return sorted(checked), ''
+        return sorted(checked), cursor, ''
     hidden = set(account.get('hidden', ()))
-    for row in rows:
-        pid = row['parcel_id']
-        if pid not in done or pid in checked or pid in hidden or not row.get('tracking_number'):
-            continue
-        if len(row.get('route_cities') or ()) > 1 or len(row.get('timeline') or ()) > 1:
-            continue
-        try:
-            detail = await client.async_shipping_detail(row['tracking_number'])
-        except CainiaoTokenError:
-            return sorted(checked), 'token_refresh'
-        except CainiaoRateLimitError:
-            return sorted(checked), 'limited'
-        except CainiaoAuthError:
-            raise
-        except CainiaoError:
-            break
-        checked.add(pid)
-        if detail.get('timeline'):
-            row['timeline'] = [event.as_dict() for event in detail['timeline']]
-        for key in MAP_FIELDS:
-            if detail.get(key):
-                row[key] = detail[key]
-        remaining -= 1
-        if not remaining:
-            break
-    return sorted(checked), ''
+    # Resume by parcel ID so inserts, hidden rows and a restart cannot shift an index.
+    start = next((i + 1 for i, row in enumerate(rows) if row['parcel_id'] == cursor), 0)
+    issue = ''
+    try:
+        async with asyncio.timeout(budget):
+            for row in rows[start:] + rows[:start]:
+                pid = row['parcel_id']
+                if pid not in done or pid in checked or pid in hidden or not row.get('tracking_number'):
+                    continue
+                if len(row.get('route_cities') or ()) > 1 or len(row.get('timeline') or ()) > 1:
+                    continue
+                # Advance before the await. A slow parcel stays eligible on the next lap.
+                cursor = pid
+                detail = await client.async_shipping_detail(row['tracking_number'])
+                checked.add(pid)
+                if detail.get('timeline'):
+                    row['timeline'] = [event.as_dict() for event in detail['timeline']]
+                for key in MAP_FIELDS:
+                    if detail.get(key):
+                        row[key] = detail[key]
+                remaining -= 1
+                if not remaining:
+                    break
+    except CainiaoTokenError:
+        issue = 'token_refresh'
+    except CainiaoRateLimitError:
+        issue = 'limited'
+    except CainiaoAuthError:
+        raise
+    except (TimeoutError, CainiaoError):
+        # Preserve earlier successes, and leave the next attempt for a later sync.
+        pass
+    return sorted(checked), cursor, issue
 
 
 def bound_identity(account):
@@ -224,17 +232,14 @@ async def read_account(account):
                     if not row.get(key) and old.get(key):
                         row[key] = old[key]
         checked = account.get('map_checked', [])
+        map_after = account.get('map_after', '')
         if site in ('cainiao', 'taobao') and rotation and not snapshot.partial:
             used = len(rotation.checked)
             spare = min(2 if used else DETAIL_LIMIT, DETAIL_LIMIT - used)
             # Keep the optional pass inside the manager's 130 s sync deadline.
             budget = min(12, 115 - (time.monotonic() - started))
             if budget > 0:
-                try:
-                    async with asyncio.timeout(budget):
-                        checked, issue = await backfill_history(client, account, rows, spare)
-                except TimeoutError:
-                    pass
+                checked, map_after, issue = await backfill_history(client, account, rows, spare, budget)
                 if issue:
                     snapshot.partial = True
         updated = dict(creds, **client.credential_updates)
@@ -248,6 +253,7 @@ async def read_account(account):
             result['detail_cursor'] = rotation.cursor
             if site in ('cainiao', 'taobao'):
                 result['map_checked'] = checked
+                result['map_after'] = map_after
         reconcile(result, previous, rotation, snapshot.partial)
         if snapshot.partial and issue == 'token_refresh':
             result['message'] = '临时令牌更新未完成，已保留本次读到的记录。请等待下次同步。'

@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.11 · 2026-12-27
+
+- **历史包裹地图**　修复菜鸟和淘宝补查已签收、已取件包裹时，一件超时导致后面的包裹一直查不到轨迹的问题。[反馈 #3](https://github.com/bilezhou/guotrace-docker/issues/3)
+- **超时后继续**　保留本轮已查到的路线。下轮有空位时从下一件继续，之后再试超时的包裹。重启后进度保留，在途件仍优先，每个账号每轮最多查 6 件详情。
+- **升级方法**　[更新 Docker 服务或 HAOS 应用](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)后等正常同步即可，无需重新登录或更换 HA 令牌。只更新 HACS 连接器无法改变补查顺序。[查看地图排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
+
 ## Docker 版 0.4.10 · 2026-12-27
 
 - **取件码漏显**　物流里同时出现打码的联系电话和完整取件码时，可正常识别取件码。支持明确标注的「取件号」和全角短横线，保留开头的 0。
