@@ -84,7 +84,12 @@ async def core():
             assert new_entry.state == ConfigEntryState.LOADED and new_entry.unique_id != entry.unique_id
             new_entities = er.async_entries_for_config_entry(er.async_get(hass), new_entry.entry_id)
             new_key = next(e.entity_id for e in new_entities if e.unique_id.endswith("_all_ready_for_pickup"))
-            assert new_key != key and hass.states.get(new_key).state == "0"
+            waiting = hass.states.get(new_key)
+            assert new_key != key and waiting.state == "1"
+            active, = waiting.attributes["parcels"]
+            assert active["pickup_code"] == "03-002" and "D-07" not in str(waiting.attributes)
+            assert "03－002" not in str(active)
+            print("Masked contact + complete pickup number -> HTTPS -> HA pickup sensor OK", flush=True)
             done_key = next(e.entity_id for e in new_entities if e.unique_id.endswith("_all_done"))
             delivered = hass.states.get(done_key)
             assert delivered.state == "1" and delivered.attributes["parcels"][0]["canonical_status"] == "delivered"
@@ -257,9 +262,14 @@ async def fixture():
         try:
             payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":token}
             fresh=Manager(other)
+            item = CainiaoClient(None, "unb=demo; cookie2=test")._parse_package(dict(
+                mailNo="TEST0012346", statusDesc="待取件", latestTime="2026-12-25 11:30",
+                lastLogisticDetail="已到达驿站，取件号【03－002】，联系电话 138****0000"), "样例")
+            assert item is not None
+            waiting = dict(item.as_dict(), entry_id="demo")
             fresh.store.put("demo",dict(id="demo",name="新实例",site="cainiao",last=1234,
                 enabled=False, state="ok", creds={"cookie":"unb=demo; cookie2=test"},
-                rows=[dict(parcel_id="p",entry_id="demo",tracking_number="TEST0012345",
+                rows=[waiting, dict(parcel_id="p",entry_id="demo",tracking_number="TEST0012345",
                            canonical_status="ready_for_pickup",pickup_code="D-07",latest_time="2026-12-25 10:00")]))
             detail=dict(mail_no="TEST0012345",timeline=[TrackingEvent("2026-12-25 11:00","本人已签收")])
             with patch.object(CainiaoClient,"_async_detail",return_value=detail):

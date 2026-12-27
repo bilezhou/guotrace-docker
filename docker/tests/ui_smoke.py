@@ -173,6 +173,18 @@ async def check():
             cards = await fixture.evaluate("location => " + _CARDS, {
                 "protocol": "https:", "hostname": "order.jd.com", "href": "https://order.jd.com/center/list.action"
             })
+            # A contact mask outside the field is harmless. A masked or conflicting ticket is not usable.
+            messages = ("取件号：【03－002】，联系电话 138****0000", "取件码：03-002••", "取件码：03-002 ***",
+                        "取件码：03-002，取件码：04-003", "取件码：03-002，验证码已发送", "取件码：03-002",
+                        "您的取件码为：【03-002】，请及时取件")
+            await fixture.set_content("".join(
+                f'<article class="order-item"><div class="logistics">待取件 运单号：TEST00001234 {text}</div></article>'
+                for text in messages))
+            tickets = await fixture.evaluate("location => " + _CARDS, {
+                "protocol": "https:", "hostname": "order.jd.com", "href": "https://order.jd.com/center/list.action"
+            })
+            assert [row["pickupCode"] for row in tickets["rows"]] == ["03-002", "", "", "", "", "03-002", "03-002"]
+            assert "138" not in str(tickets)
             await fixture.close()
             assert cards["rows"][2]["status"] == "运输中" and cards["rows"][2]["codes"] == ["TEST765432"]
             assert cards["rows"][0]["status"] == "" and cards["rows"][1]["codes"] == ["TEST123456"]

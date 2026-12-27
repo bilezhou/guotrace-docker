@@ -320,20 +320,25 @@ def _evidence(text: str) -> str:
     return re.sub(r"(?:如|若|如果|假如|等待|请在|尚未|并未|未)(?:您|用户|本人|收件人)?已?(?:签收|取件|妥投|送达)", "", text)
 
 
+# Capture the whole labelled value, including redaction characters. A partial code
+# must never become a shorter valid code. Contact masks outside the field are unrelated.
+PICKUP_LABEL = r"(?:取件码|取货码|提货码|取件编号|取件号码?)\s*(?:[为是]\s*)?[:：]?\s*"
 _TICKET = re.compile(
-    r"(?:取件码|取货码|提货码|取件编号)\s*(?:为|是|[:：])?\s*[【\[(（]?([A-Za-z0-9]{1,8}(?:[-－][A-Za-z0-9]{1,8}){0,3})(?![\w*＊-])",
-    re.ASCII,
+    PICKUP_LABEL + r"[【\[(（]?"
+    r"([A-Za-z0-9_*＊•●·…－/-]+(?:[ \t]+[0-9*＊•●·…－/-]+)*(?:\.{2,})?)[】\])）]?"
 )
 
 
 def ticket_from_scan(message: str, tracking: str) -> str:
     """Accept a single explicitly labelled station ticket, never an arbitrary number."""
-    if re.search(r"验证码|校验码|动态码|已失效|已作废|旧码|原取件码|\*|＊", message):
+    if re.search(r"验证码|校验码|动态码|已失效|已作废|旧码|原取件码|取件码已隐藏", message):
         return ""
     codes = {m.replace("－", "-") for m in _TICKET.findall(message)}
     if len(codes) != 1:
         return ""
     code = codes.pop()
+    if not re.fullmatch(r"[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,3}", code):
+        return ""
     plain = code.replace("-", "")
     if not 3 <= len(plain) <= 12 or not any(ch.isdigit() for ch in plain):
         return ""

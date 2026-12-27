@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.10 · 2026-12-27
+
+- **取件码漏显**　物流里同时出现打码的联系电话和完整取件码时，可正常识别取件码。支持明确标注的「取件号」和全角短横线，保留开头的 0。
+- **避免错码**　取件码本身带星号、圆点或省略号，或同一条物流里有多个不同的码时，不再把可见片段当成完整码。已签收取走或平台明确隐藏的码不会显示。
+- **升级后**　[更新 Docker 服务或 HAOS 应用](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)，在「账号管理」刷新对应账号。HA 已授权包裹明细时会自动读取。无需重新登录或重建令牌。[仍没有取件码时怎么处理](https://github.com/bilezhou/guotrace-docker#补录取件码)
+
 ## Docker 版 0.4.9 · 2026-12-27
 
 - **多个访问地址**　感谢 [PR #8](https://github.com/bilezhou/guotrace-docker/pull/8) 提出的多域名方案。Docker 和 HAOS 应用可同时配置多个 HTTPS 域名或端口，例如内网直连和反向代理。[填写示例](https://github.com/bilezhou/guotrace-docker/blob/main/HTTPS.md#同时使用多个地址)

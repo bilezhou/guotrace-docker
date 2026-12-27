@@ -71,7 +71,7 @@ from .const import (
     PROVIDERS,
 )
 from .models import (
-    COMPLETED_STATUSES, DetailRotation, Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent,
+    COMPLETED_STATUSES, PICKUP_LABEL, DetailRotation, Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent,
     _parse_event_time, newest_event, normalize_status,
 )
 from .web_login import LOGIN_PAGES, SessionImportError, validate_jd_hk_pair
@@ -406,7 +406,7 @@ def _session_replacement(
 
 def _pdd_ticket(value: str, tracking: str, order: str = "") -> str:
     """Keep only a single explicit ticket. Some feeds prepend the localized label."""
-    text = re.sub(r"^(?:取件码|取货码|提货码)\s*[:：]?\s*", "", value.strip())
+    text = re.sub("^" + PICKUP_LABEL, "", value.strip())
     code = _pickup_code(text.replace("－", "-"), tracking)
     clean = code.replace("-", "").upper()
     if (not re.fullmatch(r"[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,3}", code)

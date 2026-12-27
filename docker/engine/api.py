@@ -258,7 +258,7 @@ def _pickup_code(value: str, tracking_number: str = "") -> str:
         return ""
     if tracking_number and code.casefold() == tracking_number.casefold():
         return ""
-    if len(code) > 32 or re.search(r"[*＊•\r\n]|请查看|暂无|查看取件码|验证码|待生成", code):
+    if len(code) > 32 or re.search(r"[*＊•●·…\r\n]|\.{2,}|请查看|暂无|查看取件码|验证码|待生成", code):
         return ""
     return code
 

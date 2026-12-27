@@ -42,7 +42,14 @@ _CARDS = r"""(() => {
         const logistics = Array.from(card.querySelectorAll('[class*="logisticsBar-"],.logistics,.logistics-info,.track-info,.express-info,.order-track,.logistics_info'))
            .map(el=>el.innerText||"").join("\n");
         const hints = ["本人已签收","本人签收","已取件","待取件","待自提","已入柜","已入库","驿站代收","已签收","已送达","已完成","派送中","运输中","待揽收","待发货","已发货","已出库","已揽收","已取消"];
-        const ticket = logistics.match(/(?:取件码|取货码)\s*[:：]\s*([A-Za-z0-9-]{3,15})(?![A-Za-z0-9*＊-])/);
+        // Match the full field before validation, never just the visible prefix of a masked ticket.
+        const fields = logistics.matchAll(/(?:取件码|取货码|提货码|取件编号|取件号码?)\s*(?:[为是]\s*)?[:：]?\s*[【\[(（]?([A-Za-z0-9_*＊•●·…－\/-]+(?:[ \t]+[0-9*＊•●·…－\/-]+)*(?:\.{2,})?)/g);
+        const tickets = new Set(Array.from(fields, m=>m[1].replace(/－/g,"-")));
+        const ticket = tickets.size===1 ? [...tickets][0] : "";
+        const plain = ticket.replace(/-/g, "");
+        const validTicket = /^[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(ticket)
+            && plain.length>=3 && plain.length<=12 && /\d/.test(plain) && !/^\d{9,}$/.test(plain)
+            && !/验证码|校验码|动态码|已失效|已作废|旧码|原取件码|取件码已隐藏/.test(logistics);
         const codes = [...new Set(Array.from(logistics.matchAll(/(?:物流单号|运单号码?|快递单号|运单编号|配送单号|货运单号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
         const carrier = ["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>logistics.includes(v))||"";
         const eta = logistics.match(/预计(?:于|在)?\s*(?:今天|今日|明天|明日|后天|\d{1,2}月\d{1,2}日)\s*(?:(?:上午|下午|晚上)?\s*\d{1,2}(?::\d{2}|点|时)前?)?\s*(?:送达|到达|送到)/);
@@ -51,7 +58,7 @@ _CARDS = r"""(() => {
                 estimatedDeliveryDesc: codes.length===1 && eta ? eta[0] : "",
                 status:status || event, date:get("orderTime",".order-time,.order_time,.dealtime").slice(0,30), codes,
                 carrier:codes.length===1?carrier:"",
-                pickupCode:new Set(codes).size===1 && ticket && !/验证码|已失效|已作废/.test(logistics) ? ticket[1] : "",
+                pickupCode:codes.length===1 && validTicket && plain.toUpperCase()!==codes[0].replace(/-/g,"").toUpperCase() ? ticket : "",
                 event};
     });
     return {state:"orders", site, rows};

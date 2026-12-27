@@ -249,6 +249,67 @@ class Pickup(IsolatedAsyncioTestCase):
             self.assertEqual(parcel.as_dict()["pickup_code"], "03-002")
             self.assertNotIn("03-002", parcel.as_dict()["latest_event"])
 
+    async def test_complete_ticket_survives_masked_contact_in_scan_and_ha(self):
+        for text in (
+            "已送达【示例门店】，请凭取件码 03-002 取件，联系电话 138****0000",
+            "已到达驿站，收件人示＊＊，取件号【03－002】，请及时取件",
+            "已到达驿站，取件码为03-002。取件码：03-002",
+            "已到达驿站，您的取件码为：【03-002】，请及时取件",
+        ):
+            with self.subTest(text=text):
+                event = TrackingEvent("2026-12-26 17:00:00", text)
+                parcel = Parcel("a", "样例", "TEST00001234", source="pdd", raw_status="已签收", timeline=[event])
+                parcel.refresh_status()
+                row = parcel.as_dict()
+                self.assertEqual(row["canonical_status"], "ready_for_pickup")
+                self.assertEqual(row["pickup_code"], "03-002")
+                for value in ("03-002", "03－002"):
+                    self.assertNotIn(value, str(parcel.as_dict(include_sensitive=False)))
+                    self.assertNotIn(value, row["latest_event"])
+                    self.assertNotIn(value, str(row["timeline"]))
+                data = {"a": dict(self.account, rows=[row])}
+                bridge = self.manager.bridge
+                bridge.state = dict(instance="demo", digest="x", details=False, completed_days=-1)
+                self.assertNotIn("03-002", str(bridge.snapshot(data)))
+                bridge.state["details"] = True
+                self.assertEqual(bridge.snapshot(data)["items"][0]["pickup_code"], "03-002")
+
+    async def test_ambiguous_or_partly_hidden_tickets_are_never_completed(self):
+        for hint in (
+            "取件码03-002••", "取件号03-002 ***", "取货码03-002…", "取件码03-002－＊＊",
+            "取件码03-002，取件号**-***", "取件码03-002，取货码04-005",
+            "取件码03-002，验证码1234", "原取件码03-002已作废", "取件号是手机号尾号",
+            "取件码03-002 123", "取件码03-002-1-2-3", "取件号13800000000",
+        ):
+            with self.subTest(hint=hint):
+                p = Parcel("a", "样例", "TEST00001234", source="pdd", latest_event="已到达驿站，"+hint)
+                p.refresh_status()
+                self.assertEqual(p.canonical_status, "ready_for_pickup")
+                self.assertEqual(p.pickup_code, "")
+                self.assertNotIn("03-002", str(p.as_dict()))
+
+    async def test_labeled_ticket_respects_source_visibility_and_completion(self):
+        for fields in (dict(pickup_withheld=True), dict(timeline_source="supplement"), dict(raw_status="本人已签收")):
+            p = Parcel("a", "样例", "TEST00001234", source="pdd",
+                       latest_event="已到达驿站，取件号：03-002，联系电话 138****0000", **fields)
+            p.refresh_status()
+            self.assertEqual(p.as_dict()["pickup_code"], "")
+            self.assertNotIn("03-002", str(p.as_dict()))
+
+    async def test_station_fields_ignore_masked_values_and_normalize_explicit_numbers(self):
+        provider = CainiaoClient(None, "unb=demo; cookie2=test")
+        for code in ("03-002●●", "03-002…", "03-002••", "03-002***", "03-002＊＊", "03-002··"):
+            with self.subTest(code=code):
+                parcel = provider._parse_package(dict(mailNo="TEST00001234", statusDesc="待取件",
+                    lastLogisticDetail="已到达驿站，请及时取件", pickUpCode=code), "样例")
+                self.assertEqual(parcel.as_dict()["pickup_code"], "")
+        client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
+        ref = _OrderLookup("TEST00001234", "demo", None)
+        parcel = Parcel("a", "样例", ref.tracking, source="pdd", raw_status="待取件")
+        client._apply_cabinet(parcel, dict(status="3", code="取件号为：03－002"), ref, "pdd_detail")
+        parcel.refresh_status()
+        self.assertEqual(parcel.as_dict()["pickup_code"], "03-002")
+
     async def test_pdd_shop_scan_only_uses_available_matching_ticket(self):
         client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
         ref = _OrderLookup("TEST00001234", "demo", None)
