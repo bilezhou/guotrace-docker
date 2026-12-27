@@ -1,7 +1,7 @@
 """Exercise the local HTTPS UI with synthetic data only. No provider is contacted."""
 import asyncio, hashlib, ssl, sys, tempfile, os, secrets, socket
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
@@ -373,10 +373,12 @@ async def check():
             await page.click('.ticket summary')
             await page.fill('#ticketCode','03-008')
             await page.fill('#ticketStation','示例东门')
-            with patch.object(m, 'schedule', return_value=True) as schedule:
+            # Keep the real scheduler so its 12-second poll skips this disabled account.
+            with patch.object(m, 'sync') as sync:
+                assert not m.schedule('demo')
                 await page.click('#track')
                 await expect(page.locator('#toast')).to_contain_text('保留了未保存的输入')
-                schedule.assert_called_once_with('demo', True)
+                sync.assert_awaited_once_with('demo')
                 await expect(page.locator('#ticketCode')).to_be_visible()
                 await expect(page.locator('#ticketCode')).to_have_value('03-008')
                 await expect(page.locator('#ticketStation')).to_have_value('示例东门')
@@ -405,7 +407,7 @@ async def check():
             await page.select_option('#watch','yes')
             await expect(page.locator('.parcel h3').first).to_contain_text('★')
             await page.fill('#note','测试备注')
-            with patch.object(m, 'schedule', return_value=True) as schedule:
+            with patch.object(m, 'sync') as sync:
                 await page.click('#track')
                 await expect(page.locator('#toast')).to_contain_text('保留了未保存的输入')
                 await expect(page.locator('#note')).to_have_value('测试备注')
@@ -413,7 +415,7 @@ async def check():
                 await expect(page.locator('.parcel').first).to_contain_text('测试备注')
                 await page.click('#track')
                 await expect(page.locator('#modal')).not_to_be_visible()
-                assert schedule.call_count==2
+                assert sync.await_args_list == [call('demo'), call('demo')]
             await page.click('.parcel .link')
             await page.click('#hide')
             await expect(page.locator('.parcel')).to_have_count(2)
