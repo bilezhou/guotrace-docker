@@ -130,6 +130,8 @@ class ParcelProvider(Protocol):
 
     async def async_timeline(self, tracking: str) -> list[TrackingEvent] | None: ...
 
+    async def async_refresh_parcel(self, parcel: Parcel) -> bool: ...
+
     async def async_fetch_snapshot(
         self,
         account_name: str,
@@ -247,6 +249,14 @@ class BaseProvider:
     async def async_timeline(self, tracking: str) -> list[TrackingEvent] | None:
         """None means the platform has no separate lookup for this shipment."""
         return None
+
+    async def async_refresh_parcel(self, parcel: Parcel) -> bool:
+        """Update from this account's waybill endpoint when the provider has one."""
+        parcel.timeline = await self.async_timeline(parcel.tracking_number) or []
+        if not parcel.timeline:
+            return False
+        parcel.refresh_status()
+        return True
 
     async def _request_json(
         self,
@@ -1736,6 +1746,9 @@ class TaobaoClient(BaseProvider):
 
     async def async_timeline(self, tracking: str) -> list[TrackingEvent]:
         return await self._cainiao.async_timeline(tracking)
+
+    async def async_refresh_parcel(self, parcel: Parcel) -> bool:
+        return await self._cainiao.async_refresh_parcel(parcel)
 
     async def async_shipping_detail(self, tracking: str) -> dict[str, Any]:
         return await self._cainiao.async_shipping_detail(tracking)

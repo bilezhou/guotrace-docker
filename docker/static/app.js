@@ -4,7 +4,7 @@ const sites={cainiao:"菜鸟",taobao:"淘宝",jd:"京东",pdd:"拼多多",fengch
 const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码'};
 const modes={cainiao:['qr','web','cookie'],taobao:['qr','web','cookie'],jd:['web','cookie'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
-const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
+const groups={all:"全部",ready_for_pickup:"待取件",exception:"异常",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
 const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
@@ -159,6 +159,9 @@ async function sync(id){
   const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
  }finally{refresh.disabled=page!=='accounts'&&filter?data.busy.includes(filter):data.busy.length>0}
 }
+function groupOf(status){
+ return ['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other')
+}
 function rows(){
  const query=$('#search').value.toLowerCase().trim();
  const days=Number($('#retention').value);
@@ -169,8 +172,7 @@ function rows(){
    const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
    p.followed=a.watch?.[row.parcel_id]??!!a.follow_all;
    if(p.hidden!==hiding)continue;
-   const status=p.canonical_status;
-   p.g=['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other');
+   p.g=groupOf(p.canonical_status);
    p.t=stamp(p.sort_time);
    p.matches=!query||[p.title,p.note,p.carrier,p.tracking_number,p.pickup_station,p.pickup_code].some(v=>v?.toLowerCase().includes(query));
    candidates.push(p)
@@ -179,7 +181,7 @@ function rows(){
  const seen=new Map(),unique=[];
  for(const p of candidates.sort((a,b)=>b.t-a.t||Number(b.g==='done')-Number(a.g==='done')||Number(!!b.pickup_code)-Number(!!a.pickup_code))){
   const id=p.tracking_number?.trim().toUpperCase();
-  if(id&&!hiding&&!id.includes('*')){
+  if(id&&!hiding&&/^[A-Z0-9_-]{1,128}$/.test(id)){
    const prior=seen.get(id);
    if(prior){
     prior.matches||=p.matches;prior.followed||=p.followed;
@@ -230,7 +232,12 @@ function render(){
  $('#map').replaceChildren();$('#list').replaceChildren();$('#accounts').replaceChildren();
  if(accounts){renderAccounts();return}
  const list=rows();
- $('#totals').innerHTML=Object.entries(groups).map(([k,v])=>'<button class="total '+(k===group?'active':'')+'" data-group="'+k+'"><span>'+v+'</span><strong>'+list.filter(p=>k==='all'||p.g===k).length+'</strong></button>').join('');
+ const counts={all:list.length};
+ for(const p of list)counts[p.g]=(counts[p.g]||0)+1;
+ const exception=group==='exception'||!!counts.exception;
+ $('#totals').classList.toggle('has-exception',exception);
+ $('#totals').innerHTML=Object.entries(groups).filter(([k])=>k!=='exception'||exception).map(([k,v])=>
+  '<button class="total '+(k===group?'active':'')+'" aria-pressed="'+(k===group)+'" data-group="'+k+'"><span>'+v+'</span><strong>'+(counts[k]||0)+'</strong></button>').join('');
  for(const el of document.querySelectorAll('.total'))el.onclick=()=>{group=el.dataset.group;render()};
  $('[data-group=ready_for_pickup]').classList.toggle('available',list.some(p=>p.g==='ready_for_pickup'));
  const show=list.filter(p=>group==='all'||p.g===group);
@@ -241,7 +248,7 @@ function render(){
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
     (p.pickup_code?'<button class="pickup"><span>'+(p.pickup_source==='manual'?'补录取件码':'取件码')+'</span><b>'+esc(p.pickup_code)+'</b><span>复制</span></button>':'')+
-    '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
+    '<p>'+esc((p.g==='ready_for_pickup'&&p.pickup_station)||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
   const ticket=node.querySelector('.pickup');
   if(ticket)ticket.onclick=()=>copyText(p.pickup_code,ticket.querySelector('b'));
@@ -275,7 +282,7 @@ async function showMap(entries,gen){
  const box=$('#map');
  box.innerHTML='<div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div>';
  try{
-  const mounted=await mountMap(box,entries,{version:1,missingHint:"暂无扫描城市，可点「查看物流 → 更新轨迹」",current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
+  const mounted=await mountMap(box,entries,{version:1,missingHint:"暂无扫描城市，请在「查看物流」中刷新",current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
   if(gen===version)view=mounted;else mounted?.dispose()
  }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
 }
@@ -291,14 +298,15 @@ function ticketEditor(p){
 }
 function detail(p){
  const params={id:p.entry_id,parcel:p.parcel_id};
+ const single=['cainiao','taobao','pdd'].includes(p.a.site);
  panel('包裹详情','<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.title)+'</h3><small>'+esc(p.a.name)+' · '+esc(p.carrier||sites[p.a.site])+'</small></div></div>'+
  (p.tracking_number?'<button id="copy" class="soft">复制单号　'+esc(p.masked_tracking_number)+'</button>':'')+
  (p.pickup_code?'<button id="code" class="pickup">'+(p.pickup_source==='manual'?'复制补录码':'复制取件码')+'　<b>'+esc(p.pickup_code)+'</b></button>':'')+
  '<p>'+esc([p.pickup_station,p.estimated_delivery,p.latest_event].filter(Boolean).join(' · '))+'</p>'+
  ticketEditor(p)+
  '<label>HA 物流提醒<select id="watch">'+opt('auto','跟随账号设置（'+(p.a.follow_all?'已关注':'未关注')+'）',p.a.watch?.[p.parcel_id]==null?'auto':'')+opt('yes','★ 关注此包裹',p.a.watch?.[p.parcel_id]===true?'yes':'')+opt('no','不关注此包裹',p.a.watch?.[p.parcel_id]===false?'no':'')+'</select></label><p class="fine">在 HA 创建「裹迹 Docker · 包裹动态提醒」，选择「只提醒已关注」。关注后从下一次物流变化开始提醒。</p>'+
- '<div class="edit"><input id="note" maxlength="100" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
- '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">更新轨迹</button>':'')+'</div><div id="timeline"></div>');
+ '<div class="edit"><input id="note" maxlength="100" aria-label="包裹备注" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
+ '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">'+(single?'更新轨迹':'刷新当前账号')+'</button>':'')+'</div><div id="timeline"></div>');
  function trace(events){$('#timeline').innerHTML=events?.length?events.map(e=>'<div class="event"><small>'+esc([date(e.time)||e.time,e.location].filter(Boolean).join(' · '))+'</small><div>'+esc(e.text)+'</div></div>').join(''):'<p>平台尚未返回可用轨迹。</p>'}
  trace(p.timeline);
  const form=$('#ticketForm');
@@ -322,7 +330,34 @@ function detail(p){
  },e.currentTarget);
  $('#saveNote').onclick=e=>run(async()=>{await api('note',{...params,text:$('#note').value});toast('备注已保存');await update()},e.currentTarget);
  $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
- if($('#track'))$('#track').onclick=e=>run(async()=>{const el=$('#timeline');const out=await api('timeline',params);if(el.isConnected)trace(out.events);await update()},e.currentTarget)
+ const track=$('#track');
+ if(track)track.onclick=()=>run(async()=>{
+  const label=track.textContent;
+  track.textContent='刷新中…';
+  try{
+   if(!single){
+    await sync(params.id);
+    if(track.isConnected)modal.close();
+    return
+   }
+   await api('timeline',params);
+   await update();
+   if(!modal.open||!track.isConnected)return;
+   const a=data.accounts.find(x=>x.id===params.id),row=a?.rows.find(x=>x.parcel_id===params.parcel);
+   if(!row){modal.close();toast('包裹列表已变化，请重新选择。');return}
+   const top=content.scrollTop,active=document.activeElement.id;
+   const draft=$('.ticket')?.open?[$('#ticketCode').value,$('#ticketStation').value]:null;
+   detail({...row,a,g:groupOf(row.canonical_status),note:$('#note').value,
+    title:p.title,image_url:p.image_url,hidden:p.hidden});
+   if(draft&&$('.ticket')){
+    $('.ticket').open=true;$('#ticketCode').value=draft[0];$('#ticketStation').value=draft[1]
+   }
+   const focus=document.getElementById(active);
+   (focus&&modal.contains(focus)?focus:$('#track')).focus({preventScroll:true});
+   content.scrollTop=top;
+   toast('物流已刷新 · '+(labels[row.canonical_status]||'其他'))
+  }finally{track.textContent=label}
+ },track)
 }
 function versionLabel(accounts=page==='accounts'){
  const info=data.updates;

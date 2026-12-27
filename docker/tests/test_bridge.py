@@ -56,8 +56,12 @@ class TestBridge(IsolatedAsyncioTestCase):
         shop["hidden"] = []
         row["image_url"] = image + "?token=PRIVATE"
         self.assertNotIn("image_url", br.snapshot(data)["items"][0])
-        row["tracking_number"] = scan["tracking_number"] = "TEST*****234"
-        self.assertEqual(len(br.snapshot(data)["items"]), 2)
+        for mask in ("*****", "＊＊＊", "•", "…", "····"):
+            with self.subTest(mask=mask):
+                row["tracking_number"] = scan["tracking_number"] = "TEST" + mask + "234"
+                items = br.snapshot(data)["items"]
+                self.assertEqual(len(items), 2)
+                self.assertEqual(len({item["watch_id"] for item in items}), 2)
 
     async def test_scopes_and_duplicates(self):
         row = dict(parcel_id="p",title="Sample",tracking_number="AA11111222",masked_tracking_number="AA*****22",

@@ -5,6 +5,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
+from engine.api import CainiaoClient
 from engine.jd_render import _CARDS
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
 from server import Manager, build
@@ -250,7 +251,7 @@ async def check():
             photo = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
             sample = dict(parcel_id='p',tracking_number='TEST00001234',canonical_status='ready_for_pickup',
                           latest_time='2026-12-20 16:00:00',title='示例商品',image_url=photo)
-            scan = dict(sample,title='快递包裹',image_url='',pickup_code='DEMO-15')
+            scan = dict(sample,title='快递包裹',image_url='',pickup_code='DEMO-15',pickup_station='示例驿站')
             for aid,site,item in [('shop','pdd',sample),('station','cainiao',scan)]:
                 m.store.put(aid,dict(id=aid,site=site,name=aid,last=1800000000,rows=[dict(item,entry_id=aid)],
                                      enabled=False,method='web',state='ok'))
@@ -265,6 +266,41 @@ async def check():
             await page.select_option('#account','shop')
             await expect(page.locator('.parcel .pickup')).to_have_count(0)
             await page.select_option('#account','')
+            # Refresh in place. Keep draft text and clear the old ticket on collection.
+            m.store.put('station', dict(m.accounts['station'], creds={'cookie':'unb=demo; cookie2=test'}))
+            at = '2026-12-20 17:00:00'
+            reply = dict(mail_no=scan['tracking_number'], timeline=[TrackingEvent(time=at, text='本人已签收')])
+            await page.select_option('#retention','-1')
+            await page.click('.parcel .link')
+            await page.fill('#note', '正在编辑')
+            with patch.object(CainiaoClient, '_async_detail', return_value=reply):
+                await page.click('#track')
+                await expect(page.locator('#timeline')).to_contain_text('本人已签收')
+            await expect(page.locator('#modal .pair')).to_contain_text('已签收')
+            await expect(page.locator('#modal #code')).to_have_count(0)
+            await expect(page.locator('#note')).to_have_value('正在编辑')
+            await expect(page.locator('.parcel')).to_have_count(1)
+            await expect(page.locator('.parcel p')).to_have_text('本人已签收')
+            await page.click('#close')
+            await page.select_option('#retention','14')
+            for aid in ('shop','station'):
+                m.store.put(aid, dict(m.accounts[aid], rows=[dict(sample, entry_id=aid, tracking_number='TEST＊＊＊234')]))
+            await page.reload()
+            await expect(page.locator('.parcel')).to_have_count(2)
+            exceptions = [dict(sample, entry_id='shop', parcel_id=state, canonical_status=state,
+                               title=title, tracking_number=f'TEST0022000{i}') for i,(state,title) in enumerate(
+                               [('exception','派送异常的包裹'), ('unknown','暂无状态的包裹')])]
+            m.store.put('shop', dict(m.accounts['shop'], rows=exceptions))
+            await page.set_viewport_size({'width':360,'height':810})
+            await page.reload()
+            await expect(page.locator('[data-group=exception] strong')).to_have_text('1')
+            await page.click('[data-group=exception]')
+            await expect(page.locator('.parcel h3')).to_have_text('派送异常的包裹')
+            assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            await snap('mobile-exception')
+            await page.click('[data-group=other]')
+            await expect(page.locator('.parcel h3')).to_have_text('暂无状态的包裹')
+            await page.set_viewport_size({'width':1280,'height':850})
             m.store.put('shop',None)
             m.store.put('station',None)
             parcels=[]
@@ -286,6 +322,7 @@ async def check():
             await page.click('#moreFilters')
             await snap('mobile-pickup')
             await page.click('.parcel:has-text("便携蓝牙音箱") .link')
+            await expect(page.locator('#track')).to_have_text('刷新当前账号')
             await page.click('.ticket summary')
             await page.fill('#ticketCode','03-008')
             await page.fill('#ticketStation','示例东门')

@@ -300,7 +300,8 @@ def is_station_arrival(text: str) -> bool:
         return True
     # Some pickup shops are identified only by their address or collection instructions.
     if not _contains(value, ("已送达收件人", "快递员取件", "上门取件", "送达后", "到站后", "入库后")):
-        instruction = r"请(?:您)?(?:凭|出示)(?:手机号码?|尾号|取件号)[^，,。；;]{0,16}取件|扫码取件或通过取件号取件"
+        instruction = (r"请(?:您)?(?:凭|出示)(?:(?:手机号码?|尾号|取件号)[^，,。；;]{0,16}取件"
+                       r"|(?:取件码|取货码)[\s:：【】\[\]0-9A-Za-z－-]{0,22}(?:取件|领取))|扫码取件或通过取件号取件")
         if re.fullmatch(rf"(?:{instruction})[。！!]?", value):
             return True
         if (_contains(value, ("已送达", "已暂存", "已到达", "已存放", "已代收", "已入库", "取件地址"))
@@ -417,33 +418,54 @@ def normalize_status(
 classify_status = normalize_status
 
 
-def _parse_event_time(value: str) -> datetime | None:
-    text = value.strip()
+_CHINA_TIME = timezone(timedelta(hours=8))
+_SHORT_SCAN = re.compile(r"\d{1,2}-\d{1,2} \d{1,2}:\d{2}(?::\d{2})?")
+
+
+def _parse_event_time(value: str | None) -> datetime | None:
+    text = str(value or "").strip()
     if not text:
         return None
     if text.isdigit():
+        if len(text) not in (10, 13) or not text.isascii():
+            return None
         number = int(text)
-        if number > 10_000_000_000:
-            number //= 1000
+        if not number:
+            return None
         try:
-            return datetime.fromtimestamp(number, timezone.utc)
+            return datetime.fromtimestamp(number / (1000 if len(text) == 13 else 1), timezone.utc)
         except (OSError, OverflowError, ValueError):
             return None
-    normalized = text.replace("Z", "+00:00")
+    if _SHORT_SCAN.fullmatch(text):
+        # A December scan seen in January belongs to the previous year. Use the
+        # carrier clock, not the host timezone, and parse leap days with a year.
+        now = datetime.now(_CHINA_TIME)
+        fmt = "%Y-%m-%d %H:%M" + (":%S" if text.count(":") == 2 else "")
+        for year in (now.year, now.year - 1):
+            try:
+                dt = datetime.strptime(f"{year}-{text}", fmt).replace(tzinfo=_CHINA_TIME)
+            except ValueError:
+                continue
+            if dt.date() <= now.date():
+                return dt
+        return None
     try:
-        value_dt = datetime.fromisoformat(normalized)
-        return value_dt if value_dt.tzinfo else value_dt.replace(tzinfo=timezone(timedelta(hours=8)))
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00").replace("/", "-"))
     except ValueError:
-        pass
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%m-%d %H:%M"):
         try:
-            value_dt = datetime.strptime(text, fmt)
-            if fmt == "%m-%d %H:%M":
-                value_dt = value_dt.replace(year=datetime.now().year)
-            return value_dt.replace(tzinfo=timezone(timedelta(hours=8)))
+            dt = datetime.strptime(text.replace("/", "-"), "%Y-%m-%d %H:%M:%S")
         except ValueError:
-            continue
-    return None
+            return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=_CHINA_TIME)
+
+
+def scan_time(value: str) -> str:
+    """Resolve ambiguous formats once so browsers and HA use the same date."""
+    text = str(value or "").strip()
+    if text.isdigit() or _SHORT_SCAN.fullmatch(text):
+        parsed = _parse_event_time(text)
+        return parsed.astimezone(_CHINA_TIME).isoformat() if parsed else ""
+    return text
 
 
 @dataclass(slots=True, frozen=True)
@@ -457,7 +479,7 @@ class TrackingEvent:
 
     def as_dict(self) -> dict[str, str]:
         return {
-            "time": self.time,
+            "time": scan_time(self.time),
             "text": mask_scan_ticket(self.text),
             "location": self.location,
             "status_code": self.status_code,
@@ -568,6 +590,13 @@ class Parcel:
             listing, scanned = _parse_event_time(self.latest_time), _parse_event_time(latest.time)
             if listing and scanned and scanned < listing:
                 latest = None
+        # A generic signature can be the station accepting the parcel. Keep
+        # the existing pickup evidence until the recipient's collection is clear.
+        if (latest and self.canonical_status == ParcelStatus.READY_FOR_PICKUP
+                and latest.text.strip().rstrip("。.!！").upper() in (*_GENERIC_DELIVERY_TERMS, "SIGN", "SIGNED", "DELIVERED")
+                and not (confirms_recipient_pickup(self.raw_status)
+                         or _contains(self.raw_status, _PERSONAL_DELIVERY_TERMS))):
+            return
         if latest is not None:
             self.latest_event = latest.text or self.latest_event
             self.latest_location = latest.location or self.latest_location
@@ -609,14 +638,14 @@ class Parcel:
             "raw_status": mask_scan_ticket(self.raw_status),
             "latest_event": mask_scan_ticket(self.latest_event),
             "latest_location": self.latest_location,
-            "latest_time": self.latest_time,
+            "latest_time": scan_time(self.latest_time),
             "estimated_delivery": self.estimated_delivery,
             **({"origin_city": self.origin_city} if self.origin_city else {}),
             **({"destination_city": self.destination_city} if self.destination_city else {}),
             **({"next_station_eta": self.next_station_eta} if self.next_station_eta else {}),
             **({"route_cities": list(self.route_cities)} if self.route_cities else {}),
             **({"predicted_cities": list(self.predicted_cities)} if self.predicted_cities else {}),
-            "signed_time": self.signed_time,
+            "signed_time": scan_time(self.signed_time),
             **({"manual_collection_at": self.manual_collection_at} if self.manual_collection_at else {}),
             **({"order_time": self.order_time} if self.order_time else {}),
             "pickup_code": (

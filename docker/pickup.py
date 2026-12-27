@@ -75,7 +75,10 @@ def display_rows(account, now=None):
     for original in account.get('rows', ()):
         row = dict(original)
         row['can_add_ticket'] = can_add(row)
-        when = _parse_event_time(str(row.get('signed_time') or row.get('latest_time') or row.get('order_time') or ''))
+        # A station's signature can be older than the latest pickup scan.
+        keys = ('signed_time', 'latest_time') if row.get('canonical_status') in (
+            'delivered', 'picked_up', 'returned', 'cancelled') else ('latest_time', 'signed_time')
+        when = next((dt for k in (*keys, 'order_time') if (dt := _parse_event_time(row.get(k)))), None)
         row['sort_time'] = when.timestamp() if when else 0
         if ticket := current_ticket(account, row, now):
             row.update(canonical_status='ready_for_pickup', pickup_code=ticket['code'],

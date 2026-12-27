@@ -1021,6 +1021,20 @@ class CainiaoClient:
         detail = await self.async_shipping_detail(tracking_number)
         return detail.get("timeline") or []
 
+    async def async_refresh_parcel(self, parcel: Parcel) -> bool:
+        """Missing waybill echoes can enrich history, never prove a new state or code."""
+        detail = await self._async_detail(parcel.tracking_number)
+        number = str(detail.get("mail_no") or "").upper()
+        if number and number != parcel.tracking_number.upper():
+            return False
+        if not number or parcel.canonical_status in COMPLETED_STATUSES:
+            parcel.timeline = detail.get("timeline") or []
+            return False
+        if detail.get("pickup_code"):
+            parcel.pickup_code = ""
+        self._apply_detail(parcel, detail)
+        return True
+
     def confirmed_pickup(self, parcel: Parcel, events: list[TrackingEvent]) -> Parcel | None:
         """Reconcile a waiting parcel only with explicit, dated recipient evidence."""
         latest = newest_event(events)
@@ -1147,8 +1161,9 @@ class CainiaoClient:
             if detail.get(key):
                 setattr(parcel, key, detail[key])
         # A withheld detail must not reintroduce a ticket through the scan text.
-        if detail.get("pickup_withheld") and not parcel.pickup_code:
+        if detail.get("pickup_withheld") and (number or not parcel.pickup_code):
             parcel.pickup_withheld = True
+            parcel.pickup_code = ""
         if number and not cached and not parcel.pickup_withheld and parcel.canonical_status not in COMPLETED_STATUSES:
             parcel.pickup_station = parcel.pickup_station or str(detail.get("pickup_station") or "")
             parcel.pickup_code = parcel.pickup_code or _pickup_code(str(detail.get("pickup_code") or ""), number)

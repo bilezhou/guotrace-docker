@@ -1,5 +1,6 @@
 """Only synthetic shipments. No account, browser session or carrier network needed."""
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
@@ -28,6 +29,187 @@ class Pickup(IsolatedAsyncioTestCase):
     async def save(self, **kwargs):
         return await self.manager.request('ticket',dict(id='a',parcel='p',**kwargs),'fixture')
 
+    async def refresh(self, message, at="2026-12-20 17:00:00", **fields):
+        detail = dict(mail_no=self.row['tracking_number'], timeline=[TrackingEvent(time=at, text=message)])
+        with patch.object(CainiaoClient, '_async_detail', return_value={**detail, **fields}):
+            return await self.manager.request('timeline', {'id':'a','parcel':'p'}, 'fixture')
+
+    async def test_manual_refresh_reconciles_collection_and_ha(self):
+        self.manager.store.put('a', dict(self.account, site='cainiao', creds={'cookie':'unb=demo; cookie2=test'}))
+        await self.save(code='03-003')
+        await self.refresh("本人已签收")
+        saved = Manager(self.tmp.name)
+        account = saved.accounts['a']
+        row = visible(account)['rows'][0]
+        self.assertEqual(row['canonical_status'], 'delivered')
+        self.assertEqual(row['signed_time'], '2026-12-20 17:00:00')
+        self.assertEqual(row['latest_event'], '本人已签收')
+        self.assertNotIn('03-003', str(account))
+        saved.bridge.state = dict(instance='demo', digest='x', details=True, completed_days=-1)
+        self.assertEqual(saved.bridge.snapshot(saved.accounts)['items'][0]['group'], 'done')
+
+    async def test_newer_receipt_survives_automatic_sync_with_stale_list(self):
+        package = dict(mailNo=self.row['tracking_number'], lastLogisticDetail='已到达驿站，请及时取件',
+                       latestTime='2026-12-20 16:00:00', pickUpCode='03-181')
+        source = dict(self.account, site='cainiao', creds={'cookie':'unb=demo; cookie2=test'})
+        with patch.object(CainiaoClient, '_async_call', return_value={'data':{'packages':[package],'totalPage':1}}), \
+                patch.object(CainiaoClient, '_async_detail', return_value={}):
+            first = await read_account(source)
+            pid = first['rows'][0]['parcel_id']
+            self.assertEqual(first['rows'][0]['canonical_status'], 'ready_for_pickup')
+            self.manager.store.put('a', first)
+            detail = dict(mail_no=package['mailNo'], timeline=[TrackingEvent('2026-12-20 17:00:00+08:00', '本人已签收')])
+            with patch.object(CainiaoClient, '_async_detail', return_value=detail):
+                await self.manager.request('timeline', {'id':'a','parcel':pid}, 'fixture')
+            synced = await read_account(self.manager.accounts['a'])
+            row = synced['rows'][0]
+            self.assertEqual(row['canonical_status'], 'delivered')
+            self.assertEqual(row['latest_event'], '本人已签收')
+            self.assertFalse(row['pickup_code'])
+            package['latestTime'] = '2026-12-20 19:00:00'
+            package['lastLogisticDetail'] = '退回发件人'
+            self.assertNotEqual((await read_account(synced))['rows'][0]['canonical_status'], 'delivered')
+
+    async def test_manual_refresh_shows_only_verified_current_code(self):
+        for withheld, old_code, expected in ((False, '', 'D-07'), (True, 'D-06', '')):
+            with self.subTest(withheld=withheld):
+                self.manager = Manager(self.tmp.name)
+                row = dict(self.row, canonical_status='ready_for_pickup', pickup_code=old_code)
+                self.manager.store.put('a', dict(self.account, site='taobao', rows=[row],
+                                                 creds={'cookie':'unb=demo; cookie2=test'}, last=123))
+                result = await self.refresh("快件已到达驿站，请及时取件，取件码 D-07",
+                                            pickup_withheld=withheld, pickup_code='D-07')
+                self.assertNotIn('D-07', str(result))
+                account = self.manager.accounts['a']
+                self.assertEqual(account['last'], 123)
+                row = visible(account)['rows'][0]
+                self.assertEqual(row['pickup_code'], expected)
+                self.assertEqual(row['can_add_ticket'], False)
+                self.assertNotIn('D-07', row['latest_event'])
+                self.assertNotIn('D-06', str(account))
+
+    async def test_manual_refresh_rejects_mismatch_and_older_scans(self):
+        for change in (dict(at='2026-12-19 07:00:00'), dict(at=''), dict(mail_no='TEST99999999')):
+            with self.subTest(**change):
+                self.manager = Manager(self.tmp.name)
+                self.manager.store.put('a', dict(self.account, site='cainiao', creds={'cookie':'unb=demo; cookie2=test'}))
+                with self.assertRaises(Notice):
+                    await self.refresh('本人已签收', **change)
+                self.assertEqual(self.manager.accounts['a']['rows'], [self.row])
+
+    async def test_manual_refresh_keeps_delivery_when_loading_historical_route(self):
+        row = dict(self.row, canonical_status='delivered', latest_event='本人已签收', signed_time=self.row['latest_time'])
+        self.manager.store.put('a', dict(self.account, rows=[row], site='cainiao',
+                                         creds={'cookie':'unb=demo; cookie2=test'}))
+        result = await self.refresh('已到达杭州市驿站，取件码 03-003', at='2026-12-19 17:00:00',
+                                    mail_no='', pickup_code='03-003')
+        self.assertIn('杭州市', result['events'][0]['text'])
+        refreshed = visible(self.manager.accounts['a'])['rows'][0]
+        self.assertNotIn('03-003', str(refreshed))
+        self.assertEqual(refreshed['latest_event'], '本人已签收')
+        self.assertEqual(refreshed['canonical_status'], 'delivered')
+
+    async def test_full_sync_with_a_generic_station_signature_does_not_clear_waiting(self):
+        row = dict(mailNo='TEST00001234', statusDesc='已签收', lastLogisticDetail='已到达驿站，请及时取件',
+                   latestTime='2026-12-20 16:00:00', pickUpCode='D-03')
+        detail = dict(mail_no=row['mailNo'], timeline=[TrackingEvent('2026-12-20 17:00:00+08:00', '已签收')])
+        with patch.object(CainiaoClient, '_async_call', return_value={'data':{'packages':[row],'totalPage':1}}), \
+                patch.object(CainiaoClient, '_async_detail', return_value=detail):
+            account = dict(self.account, site='cainiao', creds={'cookie':'unb=demo; cookie2=test'})
+            first = await read_account(account)
+            self.assertEqual(first['rows'][0]['canonical_status'], 'ready_for_pickup')
+            self.assertEqual(first['rows'][0]['pickup_code'], 'D-03')
+            detail['pickup_withheld'] = True
+            second = await read_account(first)
+            self.assertTrue(second['rows'][0]['pickup_withheld'])
+            self.assertFalse(second['rows'][0]['pickup_code'])
+
+    async def test_manual_refresh_station_signature_alone_is_not_collection(self):
+        row = dict(self.row, canonical_status='ready_for_pickup', pickup_code='D-03',
+                   raw_status='已签收', latest_event='已到达驿站，请及时取件')
+        self.manager.store.put('a', dict(self.account, rows=[row], site='cainiao',
+                                         creds={'cookie':'unb=demo; cookie2=test'}))
+        await self.refresh('已签收')
+        current = visible(self.manager.accounts['a'])['rows'][0]
+        self.assertEqual(current['canonical_status'], 'ready_for_pickup')
+        self.assertEqual(current['pickup_code'], 'D-03')
+
+    async def test_manual_refresh_withheld_supersedes_previous_code_even_without_events(self):
+        row = dict(self.row, canonical_status='ready_for_pickup', pickup_code='D-03',
+                   timeline=[{'text':'已到达驿站，请及时取件'}])
+        self.manager.store.put('a', dict(self.account, rows=[row], site='cainiao',
+                                         creds={'cookie':'unb=demo; cookie2=test'}))
+        await self.refresh('', pickup_withheld=True, timeline=[])
+        current = visible(self.manager.accounts['a'])['rows'][0]
+        self.assertTrue(current['pickup_withheld'])
+        self.assertFalse(current['can_add_ticket'])
+        self.assertNotIn('D-03', str(current))
+        self.assertEqual(current['timeline'], row['timeline'])
+
+    async def test_manual_refresh_adds_same_waybill_code_without_new_scans(self):
+        row = dict(self.row, canonical_status='ready_for_pickup', latest_event='快件已到达驿站，请及时取件',
+                   timeline=[{'text':'快件已到达驿站，请及时取件'}])
+        self.manager.store.put('a', dict(self.account, rows=[row], site='cainiao',
+                                         creds={'cookie':'unb=demo; cookie2=test'}))
+        await self.refresh('', pickup_code='D-07', timeline=[])
+        current = visible(self.manager.accounts['a'])['rows'][0]
+        self.assertEqual(current['pickup_code'], 'D-07')
+        self.assertEqual(current['latest_time'], row['latest_time'])
+        self.assertEqual(current['timeline'], row['timeline'])
+
+    async def test_manual_refresh_rejects_changed_account_without_writing(self):
+        account = dict(self.account, site='cainiao', creds={'cookie':'unb=demo; cookie2=test'})
+        self.manager.store.put('a', account)
+        async def changed(client, number):
+            client._cookies['unb'] = 'other'
+            return dict(mail_no=number, timeline=[TrackingEvent('2026-12-20 17:00:00','本人已签收')])
+        with patch.object(CainiaoClient,'_async_detail',changed), self.assertRaises(Notice):
+            await self.manager.request('timeline', {'id':'a','parcel':'p'}, 'fixture')
+        self.assertEqual(Manager(self.tmp.name).accounts['a'], account)
+
+    async def test_manual_refresh_pdd_keeps_new_ticket_out_of_text(self):
+        self.manager.store.put('a', dict(self.account, creds={'cookie':'PDDAccessToken=demo; pdd_user_id=222'}))
+        events = [TrackingEvent('2026-12-20 16:04:00', '快件已到达驿站，请及时取件，取件码 03-271'),
+                  TrackingEvent('2026-12-20 15:55:00', '正在派送')]
+        with patch.object(PinduoduoClient, '_detail', return_value=events):
+            result = await self.manager.request('timeline', {'id':'a','parcel':'p'}, 'fixture')
+        row = visible(self.manager.accounts['a'])['rows'][0]
+        self.assertEqual(row['canonical_status'], 'ready_for_pickup')
+        self.assertEqual(row['pickup_code'], '03-271')
+        self.assertNotIn('03-271', str(result))
+        self.assertNotIn('03-271', row['latest_event'])
+
+    async def test_latest_scan_beats_station_signature_and_missing_dates(self):
+        newer = dict(self.row, canonical_status='ready_for_pickup', pickup_code='D-02',
+                     latest_time='2026-12-20 17:04:00', signed_time='2026-12-19 07:00:00')
+        bridge = self.manager.bridge
+        bridge.state = dict(instance='demo', digest='x', details=True, completed_days=-1)
+        a = dict(self.account, rows=[newer])
+        b = dict(self.account, id='b')
+        self.assertGreater(visible(a)['rows'][0]['sort_time'], visible(b)['rows'][0]['sort_time'])
+        self.assertEqual(bridge.snapshot({'b':b,'a':a})['items'][0]['pickup_code'], 'D-02')
+        for invalid in ('0','--','时间未知'):
+            done = dict(newer, pickup_code='', canonical_status='delivered', signed_time=invalid)
+            self.assertEqual(bridge.snapshot({'b':b,'a':dict(a, rows=[done])})['items'][0]['group'], 'done')
+
+    async def test_yearless_scans_across_midnight(self):
+        shanghai = timezone(timedelta(hours=8))
+        class NewYear(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2027,1,1,0,6,tzinfo=shanghai).astimezone(tz)
+        with patch("engine.models.datetime", NewYear):
+            parcel = Parcel("a", "样例", "TEST00001234", timeline=[
+                TrackingEvent('12-31 23:58', '已到达驿站，请及时取件'),
+                TrackingEvent('01-01 00:02', '本人已签收'),
+            ])
+            parcel.refresh_status()
+            self.assertEqual(parcel.canonical_status, 'delivered')
+            row = visible(dict(self.account, rows=[parcel.as_dict()]))['rows'][0]
+            self.assertEqual(row['sort_time'], datetime(2027,1,1,0,2,tzinfo=shanghai).timestamp())
+            self.assertTrue(row['timeline'][0]['time'].startswith('2026-12-31'))
+            self.assertTrue(row['latest_time'].startswith('2027-01-01'))
+
     async def test_station_instructions_without_station_name(self):
         for message in (
             '快件已送达【菜鸟-示例门店】，取件地址：服务中心，请及时取件。如遇取件码问题请联系快递员',
@@ -44,6 +226,14 @@ class Pickup(IsolatedAsyncioTestCase):
                 self.assertEqual(row["canonical_status"], "ready_for_pickup")
                 self.assertEqual(row["pickup_code"], "")
                 self.assertTrue(visible(dict(self.account, rows=[row]))["rows"][0]["can_add_ticket"])
+
+    async def test_arrival_with_explicit_pickup_instruction_and_code(self):
+        for text in ("已送达【示例门店】，请凭取件码 03-002 取件", "已存放， 请您出示取货码【03-002】领取"):
+            parcel = Parcel("a","样例","TEST00001234",source="pdd",raw_status="已签收",latest_event=text)
+            parcel.refresh_status()
+            self.assertEqual(parcel.canonical_status, "ready_for_pickup")
+            self.assertEqual(parcel.as_dict()["pickup_code"], "03-002")
+            self.assertNotIn("03-002", parcel.as_dict()["latest_event"])
 
     async def test_pdd_shop_scan_only_uses_available_matching_ticket(self):
         client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
@@ -162,7 +352,7 @@ class Pickup(IsolatedAsyncioTestCase):
     async def test_rotation_survives_client_and_process_restart(self):
         for site in ['cainiao','taobao']:
             log=[]
-            async def detail(client,number):
+            async def detail(client,number,log=log):
                 log.append(number)
                 return {'mail_no':number,'pickup_code':'D-'+number[-2:]}
             packages=[dict(mailNo=f'XX1234567{i}',lastLogisticDetail='快件已到达驿站，请及时取件',

@@ -132,6 +132,18 @@ async def test():
             await expect(page.locator(".note")).to_have_count(0)
             await page.evaluate("""() => {
               const card=document.querySelector('guotrace-docker-panel').card;
+              card.setConfig({show_pickup:false,show_images:false});draw()
+            }""")
+            await page.click('[data-k=ready_for_pickup]')
+            await expect(page.locator('article')).not_to_contain_text('示例 01')
+            await expect(page.locator('article')).not_to_contain_text('示例驿站')
+            await page.click('.summary')
+            await expect(page.locator('dialog')).not_to_contain_text('示例 01')
+            await expect(page.locator('dialog')).not_to_contain_text('示例驿站')
+            await page.keyboard.press('Escape')
+            await page.click('[data-k=all]')
+            await page.evaluate("""() => {
+              const card=document.querySelector('guotrace-docker-panel').card;
               card.setConfig({show_tracking_number:true,card_height:360});draw()
             }""")
             await expect(page.locator('article').first).to_contain_text("ABC123XYZ")

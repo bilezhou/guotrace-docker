@@ -199,11 +199,11 @@ class Bridge:
                 stamp = row['sort_time']
                 expired = label == 'done' and (days == 0 or (days > 0 and stamp < cutoff))
                 number = (row.get('tracking_number') or '').strip().upper()
-                unique = number if number and '*' not in number else None
+                unique = number if re.fullmatch(r'[A-Z0-9_-]{1,128}', number) else None
                 item = {'group':label}
                 if details and not expired:
                     item.update({k:row.get(k,'') for k in FIELDS})
-                    if self.full_tracking and unique and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', unique):
+                    if self.full_tracking and unique:
                         item['tracking_number'] = row['tracking_number'].strip()
                     item['route_cities'] = city_route(row)
                     for key in ("origin_city", "destination_city"):

@@ -45,7 +45,7 @@ https://github.com/bilezhou/guotrace-docker
 
 ### 侧边栏只有少数包裹，或地图缺少轨迹
 
-请先对比同一账号。HA 已完成件默认只看近 14 天。要查看更早记录，可在网页「账号管理 → 接入 HA」调整范围。要查单件路线，请点「查看物流 → 更新轨迹」。[地图和历史记录排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
+请先对比同一账号。HA 已完成件默认只看近 14 天。要查看更早记录，可在网页「账号管理 → 接入 HA」调整范围。要查单件路线，请点「查看物流」，按平台选择「更新轨迹」或「刷新当前账号」。[地图和历史记录排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
 
 ### 京东网页 Cookie 获取不到包裹
 

@@ -22,6 +22,7 @@ class Tracker:
 
     def reset(self):
         self.seen = OrderedDict()
+        self.by_source = OrderedDict()
         self.active = set()
         self.healthy = set()
         self.scopes = set()
@@ -52,6 +53,9 @@ class Tracker:
             elif key not in self.active:
                 # Restoring a hidden parcel is not a new scan.
                 continue
+            elif source != old[1] and self.by_source.get((source, key)) == fresh:
+                # Hiding/restoring a duplicate can promote an unchanged copy.
+                continue
             elif status != old[0]:
                 change = "status"
             elif status == "ready_for_pickup" and code and not old[4]:
@@ -65,6 +69,19 @@ class Tracker:
                 milestone = "locker" if "柜" in row["pickup_station"] else "station"
             changes.append({"id": key, "change": change, "status": status,
                             "milestone": milestone, "followed": bool(row.get("followed"))})
+        if len(accounts) > 1:
+            size = 0
+            for account in accounts:
+                for item in account.get("items", ()):
+                    if key := item.get("watch_id"):
+                        ref = (account["id"], key)
+                        self.by_source[ref] = record(item)
+                        self.by_source.move_to_end(ref)
+                        size += 1
+            while len(self.by_source) > size + 2048:
+                self.by_source.popitem(last=False)
+        else:
+            self.by_source.clear()
         self.active = active
         while len(self.seen) > len(active) + 2048:
             self.seen.popitem(last=False)

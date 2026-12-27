@@ -8,6 +8,7 @@ from datetime import timedelta
 import zipfile
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +85,11 @@ async def core():
             new_entities = er.async_entries_for_config_entry(er.async_get(hass), new_entry.entry_id)
             new_key = next(e.entity_id for e in new_entities if e.unique_id.endswith("_all_ready_for_pickup"))
             assert new_key != key and hass.states.get(new_key).state == "0"
+            done_key = next(e.entity_id for e in new_entities if e.unique_id.endswith("_all_done"))
+            delivered = hass.states.get(done_key)
+            assert delivered.state == "1" and delivered.attributes["parcels"][0]["canonical_status"] == "delivered"
+            assert "D-07" not in str(delivered.attributes)
+            print("Manual refresh -> HTTPS snapshot -> HA completed sensor, no old code OK",flush=True)
             assert await hass.config_entries.async_unload(new_entry.entry_id)
             print("Migration: different instance refused on reconfigure, separate entry and sensors OK",flush=True)
             from homeassistant.components.frontend import DATA_PANELS
@@ -224,6 +230,8 @@ async def check_automations(hass, entry, pickup, entities, temp):
 async def fixture():
     sys.path.insert(0,str(ROOT))
     from aiohttp import web
+    from engine.api import CainiaoClient
+    from engine.models import TrackingEvent
     from server import Manager, build
     from vault import tls
     with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as other:
@@ -241,10 +249,17 @@ async def fixture():
         try:
             payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True,full_tracking=True,completed_days=30)["key"]}
             fresh=Manager(other)
+            fresh.store.put("demo",dict(id="demo",name="新实例",site="cainiao",last=1234,
+                enabled=False, state="ok", creds={"cookie":"unb=demo; cookie2=test"},
+                rows=[dict(parcel_id="p",entry_id="demo",tracking_number="TEST0012345",
+                           canonical_status="ready_for_pickup",pickup_code="D-07",latest_time="2026-12-25 10:00")]))
+            detail=dict(mail_no="TEST0012345",timeline=[TrackingEvent("2026-12-25 11:00","本人已签收")])
+            with patch.object(CainiaoClient,"_async_detail",return_value=detail):
+                await fresh.request("timeline",{"id":"demo","parcel":"p"},"fixture")
             second=web.AppRunner(build(fresh,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
             await second.setup()
             await web.TCPSite(second,"127.0.0.1",0,ssl_context=tls(Path(other),"127.0.0.1")).start()
-            replacement={"url":"https://127.0.0.1:"+str(second.addresses[0][1]),"token":fresh.bridge.issue(True)["key"]}
+            replacement={"url":"https://127.0.0.1:"+str(second.addresses[0][1]),"token":fresh.bridge.issue(True,completed_days=-1)["key"]}
             from bridge_api import bridge_zip
             bundle=Path(temp)/"bridge.zip"
             bundle.write_bytes(bridge_zip())

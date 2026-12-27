@@ -301,12 +301,9 @@ class Manager:
                     raise Notice('请先恢复账号登录。')
                 self.limit(('track',aid,pid),1,60)
                 async with asyncio.timeout(35):
-                    events = await timeline(account, row)
-                if not events:
-                    raise Notice('平台没有提供更多轨迹。')
-                updated = [{**r, 'timeline':events} if r['parcel_id']==pid else r for r in account['rows']]
-                self.store.put(aid, {**account,'rows':updated})
-                return {'events':events}
+                    updated = await timeline(account, row)
+                self.store.put(aid, updated)
+                return {'events':next(r.get('timeline', []) for r in updated['rows'] if r['parcel_id']==pid)}
             if action == 'watch':
                 watch = dict(account.get('watch', {}))
                 value = data.get('value')

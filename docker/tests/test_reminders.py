@@ -68,6 +68,24 @@ class Reminders(TestCase):
         self.row["canonical_status"] = "out_for_delivery"
         self.assertEqual(self.update()[0]["change"],"status")
 
+    def test_duplicate_visibility_changes_are_not_delivery_events(self):
+        transit = dict(self.row, entry_id="b", latest_time="2026-12-25 11:00")
+        arrived = dict(self.row, group="ready_for_pickup", canonical_status="ready_for_pickup",
+                       latest_time="2026-12-25 12:00", pickup_code="SECRET")
+        self.accounts = [dict(id="a",state="ok",items=[arrived]), dict(id="b",state="ok",items=[transit])]
+        self.rows = [arrived]
+        self.assertFalse(self.update())
+        self.accounts[0]["items"] = []
+        self.rows = [transit]
+        self.assertFalse(self.update())
+        self.accounts[0]["items"] = [arrived]
+        self.rows = [arrived]
+        self.assertFalse(self.update())
+        transit.update(group="done", canonical_status="delivered", latest_time="2026-12-25 13:00")
+        self.rows = [transit]
+        self.assertEqual([event["status"] for event in self.update()], ["delivered"])
+        self.assertNotIn("SECRET", str(vars(self.t)))
+
     def test_scan_is_not_destination(self):
         row = dict(timeline=[dict(text="快件已离开【杭州市转运中心】，发往宁波市"),
                              dict(text="快件已抵达上海市转运中心")],

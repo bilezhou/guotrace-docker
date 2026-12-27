@@ -9,10 +9,10 @@ from urllib.parse import unquote, urlsplit
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError, CainiaoTokenError,
                         CainiaoConnectionError, CainiaoError, parse_cookie_header)
-from engine.providers import create_provider_client, JdInternationalRedirect
+from engine.providers import create_provider_client, JdInternationalRedirect, WebOrderClient
 from engine.web_login import SessionImportError, import_session, manual_cookie
-from engine.models import DetailRotation
-from pickup import reconcile
+from engine.models import DetailRotation, Parcel, ParcelStatus, _parse_event_time, newest_event
+from pickup import can_add, reconcile
 from workspace import Notice
 
 
@@ -156,12 +156,17 @@ async def backfill_history(client, account, rows, remaining):
     return sorted(checked), ''
 
 
+def bound_identity(account):
+    uid = fingerprint(account['site'], account['creds'])
+    if account.get('uid', uid) != uid:
+        raise Notice('账号身份发生变化，本次未保存。')
+    return uid
+
+
 async def read_account(account):
     started = time.monotonic()
     site, creds = account['site'], account['creds']
-    uid = fingerprint(site, creds)
-    if account.get('uid', uid) != uid:
-        raise Notice('账号身份发生变化，本次未保存。')
+    uid = bound_identity(account)
     async with http() as session:
         client = create_provider_client(session, site, creds)
         rotation = getattr(client, 'rotation', None)
@@ -169,7 +174,7 @@ async def read_account(account):
             rotation.cursor = account.get('detail_cursor', 0)
         else:
             rotation = None
-        if site == 'jd' and account.get('profile') and client.site == 'desktop':
+        if isinstance(client, WebOrderClient) and account.get('profile') and client.site == 'desktop':
             client.browser_profile = account['profile']
         # The first real list request is also the login check. Do not request it twice.
         snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=DETAIL_LIMIT)
@@ -206,6 +211,15 @@ async def read_account(account):
         for row in rows:
             old = previous.get(row['parcel_id'])
             if old and old.get('tracking_number') == row.get('tracking_number'):
+                # A delayed list or skipped detail must not reopen a confirmed receipt.
+                if (old.get('canonical_status') in ('picked_up', 'delivered')
+                        and row.get('canonical_status') in ('ready_for_pickup', 'out_for_delivery', 'in_transit')
+                        and (signed := _parse_event_time(old.get('signed_time')))
+                        and (listed := _parse_event_time(row.get('latest_time'))) and signed > listed):
+                    for key in ('canonical_status', 'raw_status', 'latest_time', 'latest_location',
+                                'latest_event', 'signed_time', 'timeline'):
+                        row[key] = old.get(key, [] if key == 'timeline' else '')
+                    row['pickup_code'] = ''
                 for key in ('timeline', *MAP_FIELDS):
                     if not row.get(key) and old.get(key):
                         row[key] = old[key]
@@ -249,7 +263,7 @@ async def read_account(account):
                     hidden.add(row['parcel_id'])
                     pending.discard(digest)
             result.update(import_hidden=sorted(pending), hidden=sorted(hidden))
-        if site == 'jd':
+        if isinstance(client, WebOrderClient):
             result['jd_site'] = client.site
             if snapshot.order_summary.get('unresolved') and rows:
                 result['message'] = '京东部分订单信息不完整，只显示本次能确认的包裹和待发货商品。'
@@ -264,9 +278,67 @@ async def read_account(account):
 
 
 async def timeline(account, row):
-    if not row.get('tracking_number'):
-        return []
+    """Refresh one waybill under the manager's account lock. Never advance the list sync time."""
+    site, creds = account['site'], account['creds']
+    number = row.get('tracking_number')
+    if not number or site not in ('cainiao', 'taobao', 'pdd'):
+        raise Notice('请刷新当前账号查看平台提供的物流信息。')
+    uid = bound_identity(account)
     async with http() as session:
-        client = create_provider_client(session, account['site'], account['creds'])
-        result = await client.async_timeline(row['tracking_number'])
-        return [ev.as_dict() for ev in result or []]
+        client = create_provider_client(session, site, creds)
+        parcel = Parcel(
+            client.account_id, account['name'], number, source=site,
+            canonical_status=ParcelStatus(row['canonical_status']),
+            raw_status=row.get('raw_status') or '', latest_time=row.get('latest_time') or '',
+            latest_event=row.get('latest_event') or '', latest_location=row.get('latest_location') or '',
+            signed_time=row.get('signed_time') or '', pickup_withheld=bool(row.get('pickup_withheld')),
+            pickup_code=row.get('pickup_code') or '', pickup_station=row.get('pickup_station') or '',
+            carrier=row.get('carrier') or '', carrier_code=row.get('carrier_code') or '',
+        )
+        verified = await client.async_refresh_parcel(parcel)
+        updated = dict(creds, **client.credential_updates)
+        if fingerprint(site, updated) != uid:
+            raise Notice('续期返回了其他账号，已拒绝覆盖。')
+    refreshed = merge_tracking(row, parcel, verified)
+    tickets = dict(account.get('local_tickets', {}))
+    if not can_add(refreshed):
+        tickets.pop(row['parcel_id'], None)
+    rows = [refreshed if r['parcel_id'] == row['parcel_id'] else r for r in account['rows']]
+    return dict(account, rows=rows, creds=updated, local_tickets=tickets,
+                changed=int(time.time()) if updated != creds else account.get('changed', 0))
+
+
+def merge_tracking(row, parcel, verified):
+    """Protect newer evidence while allowing completed parcels to gain historical scans."""
+    latest = newest_event(parcel.timeline)
+    revoked = parcel.pickup_withheld and not row.get('pickup_withheld')
+    # The station can publish a ticket after the arrival scan, without a new node.
+    if (not latest and verified and not revoked and not parcel.pickup_withheld and parcel.pickup_code
+            and row['canonical_status'] == parcel.canonical_status == ParcelStatus.READY_FOR_PICKUP
+            and not row.get('pickup_code')):
+        return dict(row, pickup_code=parcel.pickup_code, pickup_station=parcel.pickup_station,
+                    code_checked_at=int(time.time()))
+    if not latest and not revoked:
+        raise Notice('平台没有提供更多可核实的轨迹。')
+    scanned = _parse_event_time(latest.time) if latest else None
+    known = _parse_event_time(row.get('latest_time'))
+    closed = row['canonical_status'] in ('delivered', 'picked_up', 'cancelled', 'returned')
+    stale = known and (not scanned or scanned < known)
+    if not closed and stale and not revoked:
+        raise Notice('平台轨迹早于当前记录或缺少时间，已保留原记录。')
+    fields = parcel.as_dict()
+    refreshed = dict(row)
+    if latest and (closed or not stale):
+        refreshed['timeline'] = fields['timeline']
+        for key in (*MAP_FIELDS, 'next_station_eta', 'predicted_cities', 'estimated_delivery', 'carrier', 'carrier_code'):
+            if fields.get(key):
+                refreshed[key] = fields[key]
+    if verified and scanned and not stale and not closed and parcel.canonical_status != ParcelStatus.UNKNOWN:
+        for key in ('canonical_status', 'raw_status', 'latest_event', 'latest_location', 'latest_time',
+                    'signed_time', 'pickup_code', 'pickup_station'):
+            refreshed[key] = fields[key]
+        if refreshed['pickup_code']:
+            refreshed['code_checked_at'] = int(time.time())
+    if revoked:
+        refreshed.update(pickup_code='', pickup_withheld=True)
+    return refreshed
