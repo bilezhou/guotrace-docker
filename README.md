@@ -86,6 +86,32 @@ docker compose logs --tail 20 guotrace
 - **私人设备**　选择超过 1 小时的时长，浏览器可在关闭后保留登录状态。主动操作会延长空闲期限，后台刷新不会。单次登录最长 30 天。手动锁定、清除站点数据或重启 Docker 服务后需要重新解锁。
 - **共用设备**　建议选 15 分钟并用完即锁。请用密码管理器保管访问码。此选项只影响裹迹管理页，不改变电商账号的授权时间。
 
+### 自定义域名和证书
+
+已有域名和证书（自签或 Let's Encrypt）时，按两步替换内置的局域网自签证书。
+
+**放行域名**　在 `compose.yaml` 旁边的 `.env` 里加一行 `SERVER_NAMES`，填写访问用的域名，多个用逗号分隔：
+
+```
+SERVER_NAMES=guotrace.example.com,gt.lan:18443
+```
+
+不写端口时，`https://域名`（经 443 反向代理）和 `https://域名:18445`（默认端口直连）都放行。写 `域名:端口` 时只放行该端口。域名需解析到 `BIND_IP` 的地址。改完执行 `docker compose up -d` 重建容器。
+
+**放入证书**　在 `compose.yaml` 旁边新建 `certs` 目录，放入 PEM 格式的 `fullchain.pem`（证书链）和 `privkey.pem`（私钥），并在 `volumes:` 里加一行只读挂载：
+
+```yaml
+    volumes:
+      - guotrace_private:/data
+      - ./certs:/data/custom:ro
+```
+
+容器内服务以 uid 12001 运行，请确保私钥对它可读，例如 `sudo chown 12001:12001 certs/privkey.pem`。然后 `docker compose restart guotrace` 生效；证书续期后同样重启一次即可换用新证书。
+
+证书齐全时优先使用，容器日志照常打印 `GuoTrace HTTPS SHA256` 指纹，可在浏览器里核对。证书目录缺少文件时回落到内置自签证书。仍以 `local.crt`/`local.key` 覆盖数据卷的实例不受影响，可择机换成上面的挂载方式。
+
+**仍然只建议在可信内网使用。** 放行域名不会把服务暴露到公网；请勿在路由器上把端口转发出去，让域名解析保持在局域网内（如路由器 DNS 覆盖或各设备的 hosts）。
+
 ## 检查更新
 
 **想让 NAS 自己安装新版？** 按[自动更新教程](UPDATING.md)开启一次主机任务。它只在有更高正式版时替换裹迹服务，启动检查失败时尝试恢复旧镜像。网页的「每天自动检查一次」只管提醒。

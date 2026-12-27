@@ -44,7 +44,13 @@ class Vault:
 
 
 def tls(path, host):
-    crt, key = path / "local.crt", path / "local.key"
+    custom = path / "custom"
+    crt, key = custom / "fullchain.pem", custom / "privkey.pem"
+    if not (key.exists() and crt.exists()):
+        if custom.is_dir():
+            print("Custom certificate incomplete. Expect fullchain.pem and privkey.pem in the mounted custom directory.")
+        # local.* keeps working for certificate mounts used before custom.* existed.
+        crt, key = path / "local.crt", path / "local.key"
     ips = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address(host)}
     if not (key.exists() and crt.exists()):
         private = ec.generate_private_key(ec.SECP256R1())

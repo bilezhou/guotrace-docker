@@ -279,3 +279,52 @@ class TestGuotrace(IsolatedAsyncioTestCase):
             self.assertEqual(r.status,200)
             self.assertTrue(r.cookies[server.COOKIE]['secure'])
             self.assertTrue(r.cookies[server.COOKIE]['httponly'])
+
+    async def test_custom_host_origins(self):
+        app=server.build(self.m,hashlib.sha256(b'test').hexdigest(),'127.0.0.1','18445',
+                         ('gt.example.com','gt.lan:18443'))
+        async with TestClient(TestServer(app)) as c:
+            for origin,host,status in [
+                    ('https://gt.example.com:18445','gt.example.com:18445',401),
+                    ('https://gt.example.com','gt.example.com',401),
+                    ('https://gt.lan:18443','gt.lan:18443',401),
+                    ('https://gt.example.com:18445','gt.example.com',403),
+                    ('https://other.example.com','other.example.com',403),
+                    ('https://gt.lan','gt.lan',403)]:
+                headers={'Origin':origin,'Host':host,'X-GuoTrace':'1'}
+                self.assertEqual((await c.post('/api/list',json={},headers=headers)).status,status)
+
+    def test_server_names(self):
+        self.assertEqual(set(server.server_names(' Gt.Example.com , gt.lan:18443 ')),
+                         {'gt.example.com','gt.lan:18443'})
+        self.assertEqual(server.server_names(''), ())
+        for bad in ('gt..example.com','gt_example.com','-gt.example.com','gt.example.com-',
+                    'gt.lan:0','gt.lan:08445','gt.lan:70000','gt.lan:',':18445','gt.lan:-1'):
+            with self.assertRaises(SystemExit):
+                server.server_names(bad)
+
+    def test_tls_certificate_sources(self):
+        import datetime as dt
+        import ssl
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from vault import tls
+        root = Path(self.tmp.name)
+        with patch('ssl.SSLContext.load_cert_chain', autospec=True) as chain:
+            tls(root,'127.0.0.1')
+            self.assertEqual(chain.call_args.args,(root/'local.crt',root/'local.key'))
+            self.assertTrue((root/'local.crt').exists())
+            key = ec.generate_private_key(ec.SECP256R1())
+            name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'Custom Test')])
+            now = dt.datetime.now(dt.timezone.utc)
+            cert = (x509.CertificateBuilder().issuer_name(name).subject_name(name)
+                    .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                    .not_valid_before(now-dt.timedelta(days=1)).not_valid_after(now+dt.timedelta(days=1))
+                    .sign(key,hashes.SHA256()))
+            (root/'custom').mkdir()
+            (root/'custom'/'fullchain.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            (root/'custom'/'privkey.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+            tls(root,'127.0.0.1')
+            self.assertEqual(chain.call_args.args,(root/'custom'/'fullchain.pem',root/'custom'/'privkey.pem'))

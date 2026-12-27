@@ -32,6 +32,7 @@ MAX_SESSION = 30 * 86400
 PASSIVE = {'list', 'frame', 'check', 'session_status'}
 PAUSED = {'expired', 'verify', 'limit'}
 INTERVAL = max(15, min(1440, int(os.getenv('INTERVAL', '30'))))
+HOSTNAME = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*')
 NOW = lambda: int(time.time())
 
 
@@ -364,9 +365,27 @@ class Manager:
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
 
-def build(manager, digest, host, port):
+def server_names(spec):
+    """Parse SERVER_NAMES into origin hosts. 'name' serves name:443 and name:PORT; 'name:p' serves that port only."""
+    names = set()
+    for item in filter(None, (part.strip().lower() for part in spec.split(','))):
+        name, sep, port = item.partition(':')
+        if (not name or len(name) > 253 or not HOSTNAME.fullmatch(name) or
+                (sep and (not port.isdigit() or not 1 <= int(port) <= 65535 or str(int(port)) != port))):
+            raise SystemExit('SERVER_NAMES 需要逗号分隔的域名或 域名:端口，例如 gt.example.com,gt.lan:18443。')
+        names.add(name + sep + port)
+    return tuple(sorted(names))
+
+
+def build(manager, digest, host, port, names=()):
     access = AccessCode(manager.store.path, digest)
-    origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
+    extra = set()
+    for item in names:
+        name, sep, _ = item.partition(':')
+        extra.add('https://' + item)
+        if not sep:
+            extra.add('https://' + name + ':' + str(port))
+    origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}} | extra
 
     @web.middleware
     async def protect(request, handler):
@@ -500,5 +519,5 @@ if __name__=='__main__':
     manager = Manager(os.getenv('GT_DATA','/data'))
     for logger in ('engine','aiohttp.access'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
-    web.run_app(build(manager,digest,host,port),host='0.0.0.0',port=8443,
+    web.run_app(build(manager,digest,host,port,server_names(os.getenv('SERVER_NAMES',''))),host='0.0.0.0',port=8443,
                 access_log=None,ssl_context=tls(manager.store.path,host),shutdown_timeout=20)
