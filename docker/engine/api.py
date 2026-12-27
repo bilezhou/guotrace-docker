@@ -42,6 +42,7 @@ from .models import (
     confirms_locker_completion,
     ticket_from_scan,
     newest_event,
+    scan_time,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -377,8 +378,9 @@ _STATUS_TEXT = {
 }
 
 
-def _cainiao_time(row: dict[str, Any], keys: Iterable[str]) -> str:
-    """Cainiao returns local China dates, sometimes Unix timestamps."""
+def _cainiao_time(row: dict[str, Any], keys: Iterable[str], *, scan: bool = False) -> str:
+    """Prefer an explicit date, then resolve yearless scans. Never infer a forecast year."""
+    fallback = ""
     for key in keys:
         text = _first(row, (key,))
         if not text or (text.isdigit() and len(text) not in (10, 13)):
@@ -386,7 +388,11 @@ def _cainiao_time(row: dict[str, Any], keys: Iterable[str]) -> str:
         dt = _parse_datetime(text, default_tz=_CAINIAO_TZ)
         if dt and dt.year >= 2000:
             return dt.astimezone(_CAINIAO_TZ).isoformat()
-    return ""
+        if scan and not fallback and not text.isdigit():
+            normalized = scan_time(text)
+            if normalized != text:
+                fallback = normalized
+    return fallback
 
 
 def _status_text(value: str) -> str:
@@ -871,8 +877,10 @@ class CainiaoClient:
         )
         status = _cainiao_status(raw)
         latest = _first(raw, ("lastLogisticDetail", "latestTrace", "latestDesc", "structureLogisticDetail", "latestStatus"))
-        signed_time = _cainiao_time(raw, _SIGN_DATES)
-        latest_time = _cainiao_time(raw, ("statusTime", "latestTime", "logisticsGmtModified", "updateTime", "gmtModified"))
+        signed_time = _cainiao_time(raw, _SIGN_DATES, scan=True)
+        latest_time = _cainiao_time(
+            raw, ("statusTime", "latestTime", "logisticsGmtModified", "updateTime", "gmtModified"), scan=True,
+        )
         parcel = Parcel(
             account_id=self.account_id,
             account_name=account_name,
@@ -963,7 +971,9 @@ class CainiaoClient:
                     carrier_code = carrier_code or _first(item, ("tpCode", "partnerCode", "cpCode"))
                     events.append(
                         TrackingEvent(
-                            time=_cainiao_time(item, ("time", "ocurrTimeStr", "occurTimeStr", "statusTime", "gmtCreate")),
+                            time=_cainiao_time(
+                                item, ("time", "ocurrTimeStr", "occurTimeStr", "statusTime", "gmtCreate"), scan=True,
+                            ),
                             text=text,
                             location=_first(item, ("cityName", "city", "location", "address", "nodeName")),
                             status_code=event_code,
@@ -975,7 +985,7 @@ class CainiaoClient:
             if timeline:
                 break
         raw_status = next((text for row in containers if (text := _cainiao_status(row))), "")
-        signed_time = next((dt for row in containers if (dt := _cainiao_time(row, _SIGN_DATES))), "")
+        signed_time = next((dt for row in containers if (dt := _cainiao_time(row, _SIGN_DATES, scan=True))), "")
         if not signed_time:
             signed = newest_event(
                 event for event in timeline

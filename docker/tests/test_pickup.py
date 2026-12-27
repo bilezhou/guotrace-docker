@@ -209,6 +209,20 @@ class Pickup(IsolatedAsyncioTestCase):
             self.assertEqual(row['sort_time'], datetime(2027,1,1,0,2,tzinfo=shanghai).timestamp())
             self.assertTrue(row['timeline'][0]['time'].startswith('2026-12-31'))
             self.assertTrue(row['latest_time'].startswith('2027-01-01'))
+            client = CainiaoClient(None, 'unb=demo; cookie2=test')
+            package = client._parse_package(dict(mailNo=parcel.tracking_number, latestTime='12-31 23:58',
+                                                 lastLogisticDetail='已到达驿站，请及时取件'), '样例')
+            data = dict(mailNo=parcel.tracking_number, traceList=[
+                dict(time='12-31 23:58', desc='已到达驿站，请及时取件'),
+                dict(occurTimeStr='01-01 00:02', desc='本人已签收'),
+                dict(time='12-31 23:00', gmtCreate='2026-12-31 23:00:26', desc='正在派送'),
+            ])
+            detail = client._parse_detail({'data':data}, parcel.tracking_number)
+            self.assertEqual(package.latest_time, '2026-12-31T23:58:00+08:00')
+            self.assertEqual(detail['timeline'][2].time, '2026-12-31T23:00:26+08:00')
+            client._apply_detail(package, detail)
+            self.assertEqual(package.canonical_status, 'delivered')
+            self.assertEqual(package.signed_time, '2027-01-01T00:02:00+08:00')
 
     async def test_station_instructions_without_station_name(self):
         for message in (
