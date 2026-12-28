@@ -10,7 +10,8 @@ from urllib.parse import urlsplit, quote
 
 import qrcode
 from PIL import Image
-from playwright.async_api import async_playwright, Error as BrowserError
+from playwright.async_api import async_playwright, Error as BrowserError, TimeoutError as BrowserTimeout
+from engine.api import CainiaoRateLimitError, CainiaoTokenError, CainiaoVerificationRequired
 from engine.const import PROVIDERS
 from engine.providers import FengchaoClient
 from engine.qr_login import TaobaoQrLogin
@@ -104,6 +105,7 @@ class Workspace:
         self.verified = None
         self.last_check = 0
         self.committed = False
+        self.orders_only = False
         self.size = (1220, 790) if site != 'pdd' else (430, 820)
 
     async def open(self, session, phone, previous=None):
@@ -155,6 +157,8 @@ class Workspace:
     async def _filter(self, route):
         req = route.request
         top = req.is_navigation_request() and req.frame.parent_frame is None
+        if top and self.orders_only and not self._order_page(req.url):
+            return await route.abort()
         if not allowed(self.site, req.url, top):
             return await route.abort()
         await route.continue_()
@@ -167,7 +171,47 @@ class Workspace:
 
     async def home(self):
         page = self.page()
-        await page.goto(portal(self.site), wait_until='commit', timeout=32000)
+        response = await page.goto(portal(self.site), wait_until='commit', timeout=32000)
+        if self.orders_only:
+            if response and response.status == 429:
+                raise CainiaoRateLimitError()
+            if response and response.status in (401, 403):
+                raise CainiaoVerificationRequired()
+            if not response or response.status != 200:
+                raise CainiaoTokenError()
+
+    def _order_page(self, url):
+        return urlsplit(url)[:3] == urlsplit(portal(self.site))[:3]
+
+    async def resume_orders(self, previous):
+        """Use a copy of an existing web login. Never interact with a challenge."""
+        if not previous or self.site not in ('cainiao', 'taobao') or self.action != 'web':
+            raise CainiaoTokenError()
+        self.orders_only = True
+        try:
+            async with asyncio.timeout(30):
+                await self.open(None, '', previous)
+                page = self.page()
+                await page.wait_for_load_state('domcontentloaded')
+                # Allow the portal to finish its normal asynchronous session updates.
+                try:
+                    await page.wait_for_load_state('networkidle', timeout=5000)
+                except BrowserTimeout:
+                    pass
+                if not self._order_page(page.url) or len(self.context.pages) != 1:
+                    raise CainiaoTokenError()
+                if await page.evaluate("""() => Boolean(
+                    document.querySelector('input[type="password"]')?.getClientRects().length ||
+                    /请完成安全验证|请进行安全验证|滑动验证|扫码登录|密码登录|短信登录|登录后继续/.test(document.body?.innerText||'')
+                )"""):
+                    raise CainiaoVerificationRequired()
+                creds = await self.credentials({})
+                if not self._order_page(page.url) or self.page() is not page:
+                    raise CainiaoTokenError()
+                await self.close_browser()
+                return creds
+        except (BrowserError, TimeoutError, OSError, Notice, SessionImportError):
+            raise CainiaoTokenError() from None
 
     async def _jd_binding(self):
         # Only inspect credentials already scoped to the chosen domestic order page.

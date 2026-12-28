@@ -48,6 +48,12 @@ https://github.com/bilezhou/guotrace-docker
 
 请先对比同一账号。HA 已完成件默认只看近 14 天。要查看更早记录，可在网页「账号管理 → 接入 HA」调整范围。要查单件路线，请点「查看物流」，按平台选择「更新轨迹」或「刷新当前账号」。[地图和历史记录排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
 
+### 菜鸟或淘宝提示「临时令牌更新未完成」
+
+将**应用**升级到 0.4.13 或更高版本，保留原应用和数据目录。通过官网扫码保存的已启用账号，首屏读取遇到这条提示时，会用原浏览器副本尝试一次恢复，每个账号每小时最多一次。在网页「账号管理」查看上次成功时间和凭据更新时间。
+
+直接扫码和 Cookie 导入没有这个浏览器目录。需要切换时，在原账号上重新登录并选择「官网扫码」。安全验证仍需本人处理。[查看恢复条件和操作步骤](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#菜鸟和淘宝的临时令牌)
+
 ### 京东网页 Cookie 获取不到包裹
 
 0.4.5 起可从原账号「重新登录 → Cookie」中选择电脑或手机网页。请先确认应用版本和[京东订单页来源](https://github.com/bilezhou/guotrace-docker#京东网页-cookie)。读取订单由应用负责，只更新 HACS 连接器不会改变读取方式。

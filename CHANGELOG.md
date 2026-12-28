@@ -1,5 +1,12 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.13 · 2026-12-28
+
+- **菜鸟与淘宝**　通过「官网扫码」保存的已启用账号，首屏读取遇到临时令牌更新失败时，会用该账号的浏览器副本打开原订单页。每小时最多尝试一次，身份和包裹列表验证通过后才替换原会话。[反馈 #12](https://github.com/bilezhou/guotrace-docker/issues/12)
+- **恢复边界**　原有直接扫码、手动 Cookie 和正常同步流程保持不变。需要扫码、验证或重新授权时仍由本人完成。[查看适用条件](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#菜鸟和淘宝的临时令牌)
+- **网页列表**　忽略晚到的旧刷新结果，避免隐藏后的包裹又出现，也避免锁定后旧列表重新显示。
+- **升级**　更新 Docker 服务或 HAOS 应用并保留原数据卷，重新加载网页。仅更新 HACS 连接器无法启用官网恢复。
+
 ## Docker 版 0.4.12 · 2026-12-28
 
 - **HAOS 升级入口**　商店里的新应用标为「裹迹 Docker · 独立仓库」。应用网页的版本窗口可以直接打开 HA 应用，也能核对仓库来源。[反馈 #10](https://github.com/bilezhou/guotrace-docker/issues/10)

@@ -5,11 +5,12 @@ from unittest.mock import call, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
-from engine.api import CainiaoClient
+from engine.api import CainiaoClient, CainiaoTokenError
 from engine.jd_render import _CARDS
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
 from server import Manager, build
-from carrier import serialize
+from carrier import fingerprint, serialize
+from workspace import Workspace
 from vault import tls
 
 async def domain_login(browser):
@@ -75,6 +76,77 @@ async def domain_login(browser):
             await runner.cleanup()
 
 
+async def delay_next_list(page):
+    """Hold one background snapshot until a newer user action has finished."""
+    pending, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(route):
+        snapshot = await route.fetch()
+        pending.set()
+        await release.wait()
+        await route.fulfill(response=snapshot)
+
+    await page.route("**/api/list", hold, times=1)
+    await asyncio.wait_for(pending.wait(), 12)
+
+    async def deliver():
+        async with page.expect_response("**/api/list") as response:
+            release.set()
+        await (await response.value).finished()
+        await page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    return deliver
+
+
+async def portal_recovery(pw, binary):
+    """A local-only copy of the account opens a simulated order page, never a login form."""
+    url = "https://orders.example.invalid/list"
+    creds = {"cookie": "unb=fixture; cookie2=initial"}
+    with tempfile.TemporaryDirectory() as root:
+        manager = Manager(root)
+        key = "b" * 64
+        folder = Path(root) / ("guotrace-jd-" + key)
+        ctx = await pw.chromium.launch_persistent_context(str(folder), executable_path=binary)
+        try:
+            await ctx.add_cookies([dict(name="unb", value="fixture", url=url, expires=2145916800)])
+        finally:
+            await ctx.close()
+        manager.store.put("sample", dict(site="cainiao", id="sample", name="测试", enabled=True,
+            method="web", uid=fingerprint("cainiao", creds), creds=creds, profile=key, state="ok"))
+        requests = []
+        status = 200
+
+        async def serve(flow, route):
+            if route.request.url != url:
+                return await route.abort()
+            requests.append(url)
+            await route.fulfill(status=status, content_type="text/html; charset=utf-8", body=html)
+
+        with patch.dict(os.environ, BROWSER_BIN=binary), patch("workspace.portal", return_value=url), \
+                patch.object(Workspace, "_filter", serve):
+            html = """<body>我的订单<input hidden type="password"><script>
+              setTimeout(()=>document.cookie="cookie2=renewed; Path=/; Secure; Max-Age=3600",100)
+            </script></body>"""
+            with patch.object(CainiaoClient, "_async_call", side_effect=[
+                    CainiaoTokenError(), {"data":{"packages":[], "totalPage":1}}]) as api:
+                await manager.sync("sample")
+                saved = Manager(root).accounts["sample"]
+                assert saved["state"] == "ok", saved["state"]
+                assert api.await_count == 2 and requests == [url]
+                assert "cookie2=renewed" in saved["creds"]["cookie"]
+                assert not folder.exists() and saved["profile"] != key
+            for status, body, expected in ((200, "请完成安全验证", "verify"), (429, "请求过多", "limit")):
+                html = '<body>' + body + '<script>document.cookie="cookie2=invalid; Path=/"</script></body>'
+                manager.store.put("sample", {**saved, "web_retry_at": 0})
+                with patch.object(CainiaoClient, "_async_call", side_effect=CainiaoTokenError()) as api:
+                    await manager.sync("sample")
+                    paused = Manager(root).accounts["sample"]
+                    assert paused["state"] == expected and api.await_count == 1, (status, paused["state"], api.await_count)
+                    assert paused["profile"] == saved["profile"] and paused["creds"] == saved["creds"]
+                    assert len(list(Path(root).glob("guotrace-jd-*"))) == 1
+    print("Isolated order session restored, verification and throttling paused, original retained")
+
+
 async def check():
     with tempfile.TemporaryDirectory() as temp:
         m = Manager(temp)
@@ -83,7 +155,9 @@ async def check():
         await runner.setup()
         await web.TCPSite(runner,'127.0.0.1',19274,ssl_context=tls(Path(temp),'127.0.0.1')).start()
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(executable_path=os.environ.get('TEST_BROWSER_BIN',r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' if os.name=='nt' else '/usr/bin/chromium'))
+            binary = os.environ.get('TEST_BROWSER_BIN',r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' if os.name=='nt' else '/usr/bin/chromium')
+            await portal_recovery(pw, binary)
+            browser = await pw.chromium.launch(executable_path=binary)
             page=await browser.new_page(ignore_https_errors=True,viewport={'width':1280,'height':850},locale='zh-CN')
             page.set_default_timeout(6500)
             errors=[]
@@ -465,9 +539,12 @@ async def check():
                 await page.click('#track')
                 await expect(page.locator('#modal')).not_to_be_visible()
                 assert sync.await_args_list == [call('demo'), call('demo')]
+            old_list = await delay_next_list(page)
             await page.click('.parcel .link')
             await page.click('#hide')
             await expect(page.locator('.parcel')).to_have_count(2)
+            await old_list()
+            assert await page.locator('.parcel').count() == 2, 'Late refresh undid hide'
             await page.click('#hidden')
             await expect(page.locator('.parcel')).to_have_count(1)
             await page.click('#hidden')
@@ -520,12 +597,15 @@ async def check():
             await expect(page.locator('#modal')).not_to_be_visible()
             assert next(iter(m.sessions.values())).idle == 3600
             assert (await page.context.cookies())[0]['expires'] == -1
+            old_list = await delay_next_list(page)
             await page.click('#versionFoot')
             await page.wait_for_selector('#daily')
             next(iter(m.sessions.values())).expires=0
             await page.click('#checkNow')
             await page.wait_for_selector('#gate')
             await expect(page.locator('#modal')).not_to_be_visible()
+            await old_list()
+            assert await page.locator('#main').is_hidden(), 'Late refresh undid lock'
             assert not errors,errors
             await domain_login(browser)
             await browser.close()

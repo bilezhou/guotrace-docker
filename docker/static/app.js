@@ -12,6 +12,7 @@ const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit
 const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t)+'</option>';
 let data={accounts:[],busy:[]},page='list',group='all',hiding=false,filter='',view=null,selected=null,version=0;
 let token='',poll,timer,flowGeneration=0,followed=false;
+let listRevision=0,loadingList=false;
 const modal=$('#modal'),content=$('#content');
 let expiryTimer,expiresAt=0,lastActivity=0;
 const idleMinutes=()=>Number($('#idle').value==='custom'?$('#idleMinutes').value:$('#idle').value);
@@ -41,6 +42,7 @@ function active(e){
 for(const event of ['click','keydown'])document.addEventListener(event,active,true);
 function toast(msg){(modal.open?modal:document.body).append($('#toast'));clearTimeout(timer);$('#toast').textContent=msg;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5500)}
 function lock(){
+ listRevision++;loadingList=false;
  clearTimeout(expiryTimer);expiresAt=0;
  $('#idle').value='60';$('#idleMinutes').value='';idleHelp();
  $('#main').hidden=true;$('#gate').hidden=false;$('#password').value='';$('#password').focus();
@@ -125,7 +127,13 @@ $('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
 },$('#unlock button[type=submit]'))};
 $('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
 async function update(quiet=false){
- const next=await api('list');
+ // A slow poll must not undo an edit, reopen a locked page, or starve slow connections.
+ if(quiet&&loadingList)return;
+ const revision=++listRevision;
+ loadingList=true;
+ let next;
+ try{next=await api('list')}finally{if(revision===listRevision)loadingList=false}
+ if(revision!==listRevision)return;
  if(quiet&&JSON.stringify(next)===JSON.stringify(data))return;
  data=next;
  $('#gate').hidden=true;$('#main').hidden=false;

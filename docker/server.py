@@ -1,7 +1,7 @@
 """Standalone GuoTrace. One process, one owner, no HA dependency."""
 import asyncio
 from collections import defaultdict
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 import hmac
 import logging
@@ -16,7 +16,8 @@ import time
 from aiohttp import web
 from playwright.async_api import Error as BrowserError
 from engine.const import PROVIDERS
-from engine.api import CainiaoError, CainiaoResponseError
+from engine.api import (CainiaoError, CainiaoResponseError, CainiaoTokenError,
+                        CainiaoRateLimitError, parse_cookie_header)
 from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
 from vault import Vault, tls
@@ -186,7 +187,7 @@ class Manager:
                 raise Notice('与原账号身份不一致，已保留原账号。请核对后再试。')
             candidate = {**old, 'id': aid, 'name': name, 'uid': uid, 'site': site,
                          'creds': creds, 'profile':profile, 'method':method, 'attempt':NOW(),
-                         'changed':0, 'enabled':old.get('enabled',True)}
+                         'changed':0, 'web_retry_at':0, 'enabled':old.get('enabled',True)}
             async with self.sync_gate:
                 async with asyncio.timeout(130):
                     fresh = await read_account(candidate)
@@ -199,20 +200,60 @@ class Manager:
             await self.clean_profile(old.get('profile'))
             return {'id': aid, 'count': len(fresh['rows']), 'message':fresh.get('message','')}
 
+    def can_resume(self, account):
+        return (
+            not self.flow and account.get('enabled') and account.get('state') not in PAUSED
+            and account['site'] in ('cainiao', 'taobao') and account.get('method') == 'web'
+            and re.fullmatch('[a-f0-9]{64}', account.get('profile') or '')
+            and NOW() - account.get('web_retry_at', 0) >= 3600
+        )
+
+    async def resume_account(self, old, flow):
+        creds = await flow.resume_orders(old['profile'])
+        before = parse_cookie_header(old['creds']['cookie'])
+        after = parse_cookie_header(creds['cookie'])
+        # Only retry with a changed login from the same account, never for a UI preference.
+        if not any(after.get(k) and after[k] != before.get(k)
+                   for k in ('_m_h5_tk', '_m_h5_tk_enc', 'cookie2', 'sgcookie')):
+            raise CainiaoTokenError()
+        if fingerprint(old['site'], creds) != old['uid']:
+            raise Notice('官网会话与原账号不符，已保留原账号和包裹。请在原账号上重新登录。')
+        fresh = await read_account({**old, 'creds': creds, 'profile': flow.profile})
+        if fresh['state'] == 'limit':
+            raise CainiaoRateLimitError()
+        if fresh['state'] != 'ok' or fresh['uid'] != old['uid']:
+            raise CainiaoTokenError()
+        return {**fresh, 'changed': NOW()}
+
     async def sync(self, aid):
-        async with self.locks[aid], self.sync_gate:
+        async with self.locks[aid], self.sync_gate, AsyncExitStack() as cleanup:
             old = self.accounts.get(aid)
             if not old:
                 return
+            recovery = None
             try:
                 async with asyncio.timeout(130):
-                    fresh = await read_account(old)
+                    try:
+                        fresh = await read_account(old)
+                    except CainiaoTokenError:
+                        if not self.can_resume(old):
+                            raise
+                        old = {**old, 'web_retry_at': NOW()}
+                        recovery = Workspace(self.store.path, None, old['site'], 'web', old['name'], aid)
+                        cleanup.push_async_callback(recovery.close)
+                        fresh = await self.resume_account(old, recovery)
             except Exception as exc:
                 state, message = failure(exc)
+                if recovery and state == 'token_refresh':
+                    message = '原官网会话未能恢复，已保留上次结果。仍按原间隔同步，官网恢复每小时最多尝试一次。'
                 fresh = {**old, 'state':state, 'message':message}
                 logging.warning('Sync %s / %s / %s',old['site'],state,type(exc).__name__)
             self.deadlines[aid] = NOW()+INTERVAL*60
             self.store.put(aid, {**fresh, 'attempt':NOW()})
+            # Keep the old browser directory until the encrypted account write succeeds.
+            if recovery and fresh.get('profile') == recovery.profile:
+                recovery.committed = True
+                await self.clean_profile(old['profile'])
 
     def schedule(self, aid, force=False):
         a = self.accounts[aid]
