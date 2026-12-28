@@ -167,6 +167,85 @@ class Pickup(IsolatedAsyncioTestCase):
             await self.manager.request('timeline', {'id':'a','parcel':'p'}, 'fixture')
         self.assertEqual(Manager(self.tmp.name).accounts['a'], account)
 
+    async def test_pdd_return_does_not_accept_order_only_outbound_history(self):
+        client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
+        ref = _OrderLookup("BACK00000001", "240101-555555", None)
+        outbound = dict(time="2026-12-19 10:10:10", text="发货包裹已签收")
+        returned = dict(time="2026-12-22 16:30:00", text="退货包裹运输中")
+        for part in [dict(traces=[outbound]), dict(shipping=dict(traces=[outbound])),
+                     dict(shipping=dict(trackingNumber=ref.tracking), traces=[outbound])]:
+            reply = {"data":dict(part, orderSn=ref.order_sn)}
+            with patch.object(client, "_call", side_effect=[{},reply]) as call:
+                self.assertEqual(await client._detail(ref.tracking, ref), [])
+                self.assertEqual(call.await_count, 2)
+        # An exact waybill on the trace container or the individual node is sufficient.
+        for shipping in (dict(waybillNo=ref.tracking, traces=[returned]),
+                         dict(traces=[dict(returned,tracking_number=ref.tracking)])):
+            reply = dict(result=dict(orderSn=ref.order_sn, shipping=shipping))
+            with patch.object(client, "_call", side_effect=[{},reply]):
+                self.assertEqual([e.text for e in await client._detail(ref.tracking,ref)], [returned["text"]])
+        with patch.object(client, "_call", return_value=dict(traces=[returned])) as call:
+            self.assertEqual(len(await client._detail(ref.tracking)), 1)
+            self.assertEqual(call.await_count, 1)
+
+    async def test_pdd_mixed_nodes_cannot_override_the_return_or_leak_pickup(self):
+        client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
+        ref = _OrderLookup("BACK00000001", "240101-555555", None)
+        good = dict(time="2026-12-22 13:00:00", text="已发往商家", trackingNumber=ref.tracking)
+        wrong = dict(time="2026-12-23 15:00:00", text="待取件，取件码 33-888", mailNo="OUT00000002")
+        row = dict(orderSn=ref.order_sn, trackingNumber=ref.tracking, orderStatusPrompt="退货中",
+                   traces=[wrong, dict(wrong,mailNo=ref.tracking,orderSn="240101-666666"), good])
+        events = client._trace_events(row, ref.tracking, ref)
+        self.assertEqual([e.text for e in events],[good["text"]])
+        parcels = []
+        client._merge_orders(parcels,[row],"样例")
+        self.assertEqual([e.text for e in parcels[0].timeline],[good["text"]])
+        self.assertFalse(parcels[0].pickup_code)
+        parcels = []
+        row = dict(row, traces=[], shipping=dict(mailNo="OUT00000002",traces=[wrong]))
+        client._merge_orders(parcels,[row],"样例")
+        self.assertFalse(parcels[0].timeline)
+        self.assertIsNone(client._parse_order_shipment("window.rawData="+json.dumps({
+            'store':dict(orderSn=ref.order_sn,traceData=dict(shipping=dict(
+                trackingNumber=ref.tracking,traces=[wrong])))}),parcels[0],ref))
+
+    async def test_pdd_return_inherits_only_its_own_parent_number(self):
+        ref = _OrderLookup("BACK00000001", "240101-555555", None)
+        scans = dict(traces=[dict(text="已发往商家")])
+        read = PinduoduoClient._trace_events
+        row = dict(orderSn=ref.order_sn, mail_no=ref.tracking, data=dict(result=scans))
+        self.assertEqual([e.text for e in read(row,ref.tracking,ref)], ["已发往商家"])
+        sibling = dict(orderSn=ref.order_sn, data=dict(mail_no=ref.tracking), result=scans)
+        self.assertEqual(read(sibling,ref.tracking,ref), [])
+
+    async def test_pdd_outbound_destination_does_not_move_return_pin(self):
+        client = PinduoduoClient(None, {"cookie":"PDDAccessToken=demo; pdd_user_id=222"})
+        parcels = []
+        row = dict(trackingNumber="BACK00000001", senderCity="杭州",
+                   shipping=dict(waybill_no="OUT00000002", receiverCity="宁波"))
+        client._merge_orders(parcels,[row],"样例")
+        self.assertEqual(parcels[0].origin_city,"杭州")
+        self.assertFalse(parcels[0].destination_city)
+
+    async def test_pdd_legacy_trace_not_recycled_after_first_success(self):
+        creds = {'cookie':'PDDAccessToken=demo; pdd_user_id=222'}
+        account = dict(self.account, creds=creds)
+        raw = dict(orderSn="240101-555555", trackingNumber="BACK00000001", orderStatusPrompt="退货中")
+        with patch.object(PinduoduoClient,'_station_groups',return_value=[]), \
+                patch.object(PinduoduoClient,'_orders',return_value=[raw]), \
+                patch.object(PinduoduoClient,'_detail',return_value=[]), \
+                patch.object(PinduoduoClient,'async_order_shipment',return_value=None), \
+                patch.object(PinduoduoClient,'_assistant_tickets',return_value=None):
+            first = await read_account(account)
+            row = dict(first['rows'][0],timeline=[{'text':'原发货记录'}], route_cities=['旧站点'])
+            fresh = await read_account(dict(account,rows=[row]))
+            self.assertFalse(fresh['rows'][0]['timeline'])
+            self.assertFalse(fresh['rows'][0].get('route_cities'))
+            # Later detail rotation can reuse a trace from the corrected reader.
+            row = dict(fresh['rows'][0],timeline=[{'text':'已核对的退货轨迹'}])
+            again = await read_account(dict(fresh,rows=[row]))
+            self.assertEqual(again['rows'][0]['timeline'],row['timeline'])
+
     async def test_manual_refresh_pdd_keeps_new_ticket_out_of_text(self):
         self.manager.store.put('a', dict(self.account, creds={'cookie':'PDDAccessToken=demo; pdd_user_id=222'}))
         events = [TrackingEvent('2026-12-20 16:04:00', '快件已到达驿站，请及时取件，取件码 03-271'),

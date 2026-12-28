@@ -19,7 +19,15 @@ footer,.headline .actions{flex-wrap:wrap}
 #bigQr{width:min(100%,340px,52dvh);height:auto;image-rendering:pixelated}
 .webnav,.webnav+.line,#modal.browser .line{flex-wrap:wrap}
 .actions,.bridge-buttons{flex-wrap:wrap}
-#haAddress,#haKey{width:100%;font:13px/1.65 monospace}
+#haAddress,#haKey,#feed textarea{width:100%;font:13px/1.65 monospace}
+#feed{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#feed p,#feed label,#content #feed .fine{margin:0}
+#feed .soft{border-radius:10px;padding:10px 12px}
+#feed textarea{resize:none;overflow-wrap:anywhere;padding:8px 10px}
+#feed button,#feed a{min-height:44px;justify-self:start}
+#feed a{display:inline-flex;align-items:center;color:var(--teal);text-underline-offset:4px}
+#feed .bridge-buttons{align-items:center;gap:8px}
+@media(max-width:680px){.actions.manage #add{grid-column:1/-1}}
 .bridge-buttons{display:flex;gap:10px}
 #haKey{resize:none}
 #host{margin-right:auto;color:var(--muted);font-size:13px}

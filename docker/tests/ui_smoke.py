@@ -411,6 +411,25 @@ async def check():
             await expect(page.locator('#haRevoke')).to_have_count(0)
             await page.click('#close')
             await page.click('[data-page=list]')
+            # A dedicated reader survives lock and does not expose the management session.
+            await page.click('[data-page=accounts]')
+            await page.set_viewport_size({'width':360,'height':720})
+            await page.click('#shortcuts')
+            await expect(page.locator('#feedDays')).to_have_value('365')
+            await page.click('#feedCreate')
+            await expect(page.locator('#feedKey')).to_be_visible()
+            assert (await page.input_value('#feedKey')).startswith('Bearer gtp.')
+            assert (await page.input_value('#feedUrl')).endswith('/api/v1/pickups')
+            await page.click('#close')
+            await page.click('#shortcuts')
+            await expect(page.locator('#feedKey')).to_have_count(0)
+            await snap('shortcuts-mobile')
+            page.once("dialog", lambda d: asyncio.create_task(d.accept()))
+            await page.click('#feedRevoke')
+            await expect(page.locator('#feedRevoke')).to_have_count(0)
+            await page.click('#close')
+            await page.set_viewport_size({'width':1280,'height':850})
+            await page.click('[data-page=list]')
             # A blank frame followed by a transient server failure must self-heal.
             import base64, io
             from PIL import Image

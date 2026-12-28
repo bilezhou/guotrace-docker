@@ -176,6 +176,11 @@ async def check_automations(hass, entry, pickup, entities, temp):
         record.append(call.data["message"])
     hass.services.async_register("test_sink", "notify", receive)
     hass.services.async_register("notify", "mobile_app_lab", receive)
+    spoken = []
+    @callback
+    def speaker(call):
+        spoken.append(dict(call.data))
+    hass.services.async_register("xiaomi_miot", "intelligent_speaker", speaker)
     events = []
     @callback
     def collect(event):
@@ -194,6 +199,8 @@ async def check_automations(hass, entry, pickup, entities, temp):
              watch_mode="progress",channels=["mobile","other"],mobile_actions="notify.mobile_app_lab",
              reminder_action=output("follow")),
         rule("pickup_event","parcel_updates",scope_sensor=scope,reminder_action=output("pickup")),
+        rule("speaker","parcel_updates",scope_sensor=scope,channels=["xiaomi"],
+             speakers=["media_player.example_play_control"],reminder_action=output("unexpected")),
         rule("wrong_id","parcel_updates",scope_sensor=scope,watch_ids="gt_missing",
              reminder_action=output("wrong")),
         rule("quiet","parcel_updates",scope_sensor=scope,quiet_enabled=True,
@@ -208,7 +215,7 @@ async def check_automations(hass, entry, pickup, entities, temp):
     await hass.async_block_till_done()
     autos = hass.states.async_all("automation")
     assert len(autos)==len(config["automation"]) and all(a.state=="on" for a in autos), [(a.entity_id,a.state) for a in autos]
-    assert not record and not events
+    assert not record and not events and not spoken
     co = entry.runtime_data
     snapshot = copy.deepcopy(co.data)
     row = dict(snapshot["items"][0],watch_id="gt_demo",parcel_id="second",followed=True)
@@ -217,6 +224,9 @@ async def check_automations(hass, entry, pickup, entities, temp):
     await hass.async_block_till_done()
     assert set(record) == {"count","pickup","follow","1件快递到驿站了，请记得取件。"}, record
     assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events) and "DEMO12345" not in str(events)
+    assert spoken == [{"entity_id":"media_player.example_play_control",
+                       "text":"1件快递到驿站了，请记得取件。","execute":False}], spoken
+    spoken.clear()
     record.clear()
     row["scan_ref"] = "next"
     row["pickup_station"] = ""
@@ -234,6 +244,8 @@ async def check_automations(hass, entry, pickup, entities, temp):
     co.async_set_updated_data(copy.deepcopy(snapshot))
     await hass.async_block_till_done()
     assert not record and len(events)==2
+    assert not spoken
+    print("Xiaomi speaker target, voice-only mode and no repeated announcement OK",flush=True)
     personal = installed / "pickup_reminder.yaml"
     await hass.async_add_executor_job(personal.write_text,"# edited locally","utf8")
     await hass.async_add_executor_job(install_blueprints,installed)

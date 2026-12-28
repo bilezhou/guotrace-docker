@@ -1,4 +1,4 @@
-"""Read-only export for a separately installed Home Assistant client."""
+"""Separate read-only grants for Home Assistant and pickup reminders."""
 import hashlib
 import hmac
 import io
@@ -134,10 +134,86 @@ def bridge_zip():
     return out.getvalue()
 
 
-class Bridge:
+class _Grant:
+    filename: str
+
     def __init__(self, path):
-        self.path = path / 'bridge.json'
+        self.path = path / self.filename
         self.state = json.loads(self.path.read_text('utf-8')) if self.path.exists() else {}
+
+    def _save(self, config):
+        config['instance'] = self.state.get('instance') or secrets.token_hex(16)
+        replace(self.path, json.dumps(config).encode())
+        self.state = config
+
+    def valid(self, header):
+        if not header.startswith('Bearer ') or not self.state.get('digest'):
+            return False
+        return hmac.compare_digest(self.state['digest'],hashlib.sha256(header[7:].encode()).hexdigest())
+
+
+def _waybill(row):
+    number = (row.get('tracking_number') or '').strip().upper()
+    return number if re.fullmatch(r'[A-Z0-9_-]{1,128}', number) else None
+
+
+def _rank(row):
+    return (row['sort_time'], row.get('canonical_status') in CLOSED, bool(row.get('pickup_code')))
+
+
+class PickupFeed(_Grant):
+    """One independent read-only shortcut token. Never grant HA or management access."""
+    filename = 'pickup-feed.json'
+
+    def info(self):
+        expires = self.state.get('expires', 0)
+        return {'active':bool(self.state.get('digest')) and (not expires or expires > time.time()),
+                'created':self.state.get('created', 0), 'expires':expires}
+
+    def issue(self, days):
+        if type(days) is not int or not 0 <= days <= 365:
+            raise ValueError('Invalid pickup duration')
+        now = int(time.time())
+        key = 'gtp.' + secrets.token_urlsafe(32)
+        self._save({'digest':hashlib.sha256(key.encode()).hexdigest(), 'created':now,
+                    'expires':now + days * 86400 if days else 0})
+        return {**self.info(), 'key':key}
+
+    def revoke(self):
+        self._save({})
+        return self.info()
+
+    def valid(self, header):
+        return self.info()['active'] and super().valid(header)
+
+    def snapshot(self, accounts):
+        now = time.time()
+        merged = {}
+        for account in accounts.values():
+            if not account.get('enabled') or account.get('state') not in ('ok', 'partial'):
+                continue
+            hidden = set(account.get('hidden', ()))
+            for row in display_rows(account, now):
+                pid = row.get('parcel_id')
+                if not pid or pid in hidden:
+                    continue
+                number = _waybill(row)
+                identity = 'track:' + number if number else f"row:{account['id']}:{pid}"
+                rank = _rank(row)
+                if identity not in merged or rank > merged[identity][0]:
+                    merged[identity] = rank, row
+        items = []
+        for identity, (_, row) in merged.items():
+            if (row.get('canonical_status') != 'ready_for_pickup' or row.get('pickup_withheld')
+                    or not row.get('pickup_code')):
+                continue
+            alias = hmac.new(self.state['digest'].encode(), identity.encode(), 'sha256').hexdigest()[:24]
+            items.append({'id':alias, 'pickup_code':row['pickup_code']})
+        return {'count':len(items), 'items':items}
+
+
+class Bridge(_Grant):
+    filename = 'bridge.json'
 
     @property
     def completed_days(self):
@@ -167,16 +243,6 @@ class Bridge:
         self._save({})
         return self.info()
 
-    def _save(self, config):
-        config['instance'] = self.state.get('instance') or secrets.token_hex(16)
-        replace(self.path, json.dumps(config).encode())
-        self.state = config
-
-    def valid(self, header):
-        if not header.startswith('Bearer ') or not self.state.get('digest'):
-            return False
-        return hmac.compare_digest(self.state['digest'],hashlib.sha256(header[7:].encode()).hexdigest())
-
     def snapshot(self, accounts):
         details = self.state.get('details', False)
         def alias(value):
@@ -199,8 +265,7 @@ class Bridge:
                 label = 'done' if status in CLOSED else status if status in ACTIVE else 'other'
                 stamp = row['sort_time']
                 expired = label == 'done' and (days == 0 or (days > 0 and stamp < cutoff))
-                number = (row.get('tracking_number') or '').strip().upper()
-                unique = number if re.fullmatch(r'[A-Z0-9_-]{1,128}', number) else None
+                unique = _waybill(row)
                 item = {'group':label}
                 if details and not expired:
                     item.update({k:row.get(k,'') for k in FIELDS})
@@ -228,7 +293,7 @@ class Bridge:
                 if not expired:
                     items.append(item)
                 unique = unique or (a['id'], n)
-                rank = (stamp, label == 'done', bool(row.get('pickup_code')))
+                rank = _rank(row)
                 previous = merged.get(unique)
                 wins = not previous or rank > previous[0]
                 if wins:

@@ -40,6 +40,8 @@ https://github.com/bilezhou/guotrace-docker
 
 首次用配置页的访问码解锁时，可直接设置个人访问码。以后点右上角 **访问码** 即可修改，修改后原码失效，其他浏览器需要重新解锁。忘记访问码时，在应用配置中将 `admin_password` 换成一个全新的随机码并重启应用，再用新码进入。正常升级请保留原配置和数据卷。
 
+用 iPhone 添加取件提醒时，在 **账号管理 → 快捷指令** 生成只读取件令牌。[查看设置教程](https://github.com/bilezhou/guotrace-docker/blob/main/shortcuts.md)。
+
 私人设备可在解锁页[自定义自动锁定时长](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#自动锁定)。重启应用后需重新输入访问码。
 
 持有访问码的人可以管理全部账号。应用使用独立 HTTPS 端口，请勿映射到公网。应用配置与备份可能包含访问码和登录资料，请妥善保管。

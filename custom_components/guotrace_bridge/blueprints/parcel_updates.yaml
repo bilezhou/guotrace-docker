@@ -83,7 +83,10 @@ blueprint:
             time: {}
     speakers:
       name: 小爱音箱（可选，需要 Xiaomi Miot Auto）
-      description: 仅选择支持 xiaomi_miot.intelligent_speaker 的音箱。使用其他音箱请留空并在下方设置播报动作。
+      description: >-
+        选择音箱的播放控制实体（media_player）。如果开发者工具里可以用它播报，这里选同一个即可。
+        蓝图会调用 xiaomi_miot.intelligent_speaker 动作，列表里不会出现动作名称。
+        只想听播报时，通知渠道只勾选「小爱音箱」，无需填写「其他提醒动作」。
       default: []
       selector:
         entity:

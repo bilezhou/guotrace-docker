@@ -21,7 +21,7 @@ function idleHelp(){
  $('#customIdle').hidden=!custom;
  $('#idleMinutes').disabled=!custom;
  $('#idleHint').textContent=idleMinutes()>60
-   ?'仅在私人设备上选择。关闭浏览器后仍可能保持解锁，最长 30 天。重启服务后需重新输入访问码。'
+   ?'仅在私人设备上选择。关闭浏览器后仍可能保持解锁，最长 30 天。自动读取取件码请用「账号管理 → 快捷指令」。'
    :'仅限本次浏览器会话。在共用设备上请使用短时锁定。'
 }
 $('#idle').onchange=$('#idleMinutes').oninput=idleHelp;
@@ -271,7 +271,7 @@ function render(){
  const summary=scope.length===1?(filter&&!accounts?scope[0].name:scope[0].enabled?'每 '+data.interval+' 分钟同步':'自动同步已暂停'):scope.length+' 个账号';
  $('#meta').textContent=all.length?summary+' · '+(busy?'正在同步 '+busy+' 个账号':recent?'最近同步 '+recent:'暂无同步记录'):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
  $('#dashboard').hidden=accounts;$('#accounts').hidden=!accounts;
- $('#ha').hidden=!accounts;
+ $('#ha').hidden=!accounts;$('#shortcuts').hidden=!accounts;
  $('#refresh').hidden=!all.length;
  $('#refresh').textContent=busy?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
  $('#refresh').disabled=busy>0||((accounts||!filter)&&data.busy.length>0);
@@ -678,6 +678,53 @@ function workspace(mode,key,out,tip,account,draft){
   }
   finally{clearInterval(progress);waiting=false;if(web&&id===token&&modal.open)poll=setTimeout(tick,1500)}
  },save)
+}
+$('#shortcuts').onclick=e=>run(async()=>{
+ const info=await api('pickup_status');
+ if(page==='accounts'&&!$('#main').hidden)pickupPanel(info)
+},e.currentTarget);
+function pickupPanel(info){
+ const until=info.expires?new Date(info.expires*1000).toLocaleString('zh-CN')+' 到期':'直到手动撤销';
+ const status=info.active?'已授权 · '+until:info.created?'已过期，请重新生成':'尚未授权';
+ panel('快捷指令 · 取件提醒','<div id="feed"><p>只读已启用账号中未隐藏的待取件码和匿名编号。锁定网页或重启服务后仍有效，无需接入 HA。</p>'+
+  '<p class="soft">'+esc(status)+'</p>'+
+  '<label>GET 地址<textarea rows="2" id="feedUrl" readonly spellcheck="false"></textarea></label>'+
+  '<button class="link" id="copyUrl">复制地址</button>'+
+  (info.key?'<label>Authorization 请求头的值（仅显示一次）<textarea rows="2" id="feedKey" autocomplete="off" readonly spellcheck="false"></textarea></label>'+
+    '<button class="primary" id="copyFeed">复制请求头的值</button>':
+    '<label>新令牌有效期<select id="feedDays"><option value="365">1 年（365 天）</option><option value="30">30 天</option><option value="custom">自定义天数</option><option value="0">直到手动撤销</option></select></label>'+
+    '<label id="feedCustom" hidden>天数（1 至 365）<input type="number" id="feedCount" min="1" max="365" step="1" required inputmode="numeric"></label>')+
+  '<p class="fine">持有令牌的人能读取取件码。仅限可信内网，请勿分享令牌或把它放进网址。重新生成后旧令牌立即失效。</p>'+
+  '<div class="bridge-buttons">'+(!info.key?'<button id="feedCreate" class="primary">'+(info.active?'重新生成':'生成取件令牌')+'</button>':'')+
+  (info.active?'<button id="feedRevoke" class="danger">撤销授权</button>':'')+
+  '<a href="https://github.com/bilezhou/guotrace-docker/blob/main/shortcuts.md" target="_blank" rel="noopener noreferrer">设置教程 ↗</a></div></div>');
+ const address=$('#feedUrl');
+ address.value=location.origin+'/api/v1/pickups';
+ async function copy(field){
+  field.focus();field.select();
+  try{await navigator.clipboard.writeText(field.value);toast('已复制')}
+  catch{toast('请手动复制选中的内容。')}
+ }
+ $('#copyUrl').onclick=()=>copy(address);
+ const box=$('#feed');
+ async function change(action,days){
+  if(info.active&&!confirm('当前快捷指令的取件令牌将立即失效，确定继续吗？'))return;
+  const result=await api(action,{days});
+  if(modal.open&&box.isConnected)pickupPanel(result)
+ }
+ if(info.active)$('#feedRevoke').onclick=e=>run(()=>change('pickup_revoke'),e.currentTarget);
+ if(info.key){
+  const field=$('#feedKey');field.value='Bearer '+info.key;
+  $('#copyFeed').onclick=()=>copy(field)
+ }else{
+  const days=$('#feedDays'),count=$('#feedCount');
+  days.onchange=()=>{$('#feedCustom').hidden=days.value!=='custom'};
+  $('#feedCreate').onclick=e=>run(async()=>{
+   const custom=days.value==='custom';
+   if(custom&&!count.reportValidity())return;
+   await change('pickup_create',custom?count.valueAsNumber:Number(days.value))
+  },e.currentTarget)
+ }
 }
 $('#ha').onclick=e=>run(async()=>{
  const info=await api('ha_status');

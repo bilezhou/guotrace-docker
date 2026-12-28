@@ -215,7 +215,10 @@ async def read_account(account):
         if fingerprint(site, dict(creds, **client.credential_updates)) != uid:
             raise Notice('续期返回了其他账号，已拒绝覆盖。')
         rows = serialize(snapshot, account['id'])
-        previous = {r['parcel_id']: r for r in account.get('rows', [])}
+        # A pre-fix order lookup could cache outbound scans on a return label.
+        # Rebuild that cache only after a successful read, never on login failure.
+        rebuild = site == 'pdd' and not account.get('pdd_trace_checked')
+        previous = {} if rebuild else {r['parcel_id']: r for r in account.get('rows', [])}
         for row in rows:
             old = previous.get(row['parcel_id'])
             if old and old.get('tracking_number') == row.get('tracking_number'):
@@ -249,6 +252,8 @@ async def read_account(account):
                   'state': 'partial' if snapshot.partial else 'ok',
                   'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
                   'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
+        if site == 'pdd':
+            result['pdd_trace_checked'] = True
         if rotation:
             result['detail_cursor'] = rotation.cursor
             if site in ('cainiao', 'taobao'):

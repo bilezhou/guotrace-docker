@@ -200,13 +200,15 @@ def _snapshot(
     )
 
 
-def _embedded_timeline(row: dict[str, Any]) -> list[TrackingEvent]:
+def _embedded_timeline(row: dict[str, Any], *, accept=None) -> list[TrackingEvent]:
     """Read explicit logistics arrays on this shipment, never unrelated order text."""
     for part in (row, _mapping(row.get("shipping")), _mapping(row.get("logistics"))):
         for key in ("traces", "traceList", "trackList", "logisticsTraceList", "trackingEvents",
                     "trace_list", "track_list", "logistics_trace_list", "tracking_events"):
             events = []
             for event in _list(part.get(key))[:100]:
+                if accept and not accept(part, event):
+                    continue
                 text = _first(event, ("info", "desc", "content", "context", "text", "trackInfo", "track_info"))
                 if text:
                     events.append(TrackingEvent(
@@ -417,9 +419,36 @@ def _pdd_ticket(value: str, tracking: str, order: str = "") -> str:
     return code
 
 
+_PDD_NUMBERS = _TRACKING_KEYS + ("waybill_no", "waybill_code", "express_no", "logistics_no", "shipping_no")
+
+
 def _matches_order(row: dict, ref: _OrderLookup) -> bool:
-    return (all(num.upper() == ref.tracking for k in _TRACKING_KEYS if (num := _first(row, (k,))))
-            and all(sn == ref.order_sn for k in ("orderSn", "order_sn") if (sn := _first(row, (k,)))))
+    return (all(num.upper() == ref.tracking for k in _PDD_NUMBERS if (num := _first(row, (k,))))
+            and (not ref.order_sn or all(sn == ref.order_sn for k in ("orderSn", "order_sn")
+                                         if (sn := _first(row, (k,))))))
+
+
+def _pdd_hints(row: dict, tracking: str) -> dict:
+    ref = _OrderLookup(tracking.upper(), _first(row, ("orderSn", "order_sn")), None)
+    if not _matches_order(row, ref):
+        return {}
+    parts = (row, _mapping(row.get("shipping")), _mapping(row.get("logistics")))
+    return _shipment_hints(*(part for part in parts if _matches_order(part, ref)))
+
+
+def _pdd_timeline(row: dict, tracking: str, order: str = "", *, require_number=False) -> list[TrackingEvent]:
+    """An outbound parcel and its return share an order, not a waybill."""
+    ref = _OrderLookup(tracking.upper(), order or _first(row, ("orderSn", "order_sn")), None)
+    if not _matches_order(row, ref):
+        return []
+
+    def accept(part, event):
+        # A number on a sibling object cannot vouch for the current trace array.
+        if not _matches_order(part, ref) or not _matches_order(event, ref):
+            return False
+        return not require_number or any(_first(obj, _PDD_NUMBERS) for obj in (row, part, event))
+
+    return _embedded_timeline(row, accept=accept)
 
 
 class PinduoduoClient(BaseProvider):
@@ -502,17 +531,21 @@ class PinduoduoClient(BaseProvider):
     @staticmethod
     def _trace_events(payload: dict, tracking: str, ref: _OrderLookup | None) -> list[TrackingEvent]:
         data, result = _mapping(payload.get("data")), _mapping(payload.get("result"))
-        sections = (payload, data, result, _mapping(data.get("result")), _mapping(result.get("data")))
-        for section in sections:
+        # A verified outer waybill covers its nested data, never a sibling branch.
+        root_number = bool(_first(payload, _PDD_NUMBERS))
+        sections = ((payload, False), (data, root_number), (result, root_number),
+                    (_mapping(data.get("result")), root_number or bool(_first(data, _PDD_NUMBERS))),
+                    (_mapping(result.get("data")), root_number or bool(_first(result, _PDD_NUMBERS))))
+        expected = ref or _OrderLookup(tracking.upper(), "", None)
+        if expected.tracking != tracking.upper():
+            return []
+        for section, _ in sections:
             for part in (section, _mapping(section.get("shipping")), _mapping(section.get("logistics"))):
-                number = _first(part, _TRACKING_KEYS)
-                order = _first(part, ("order_sn", "orderSn"))
-                if number and number.upper() != tracking.upper():
-                    raise CainiaoResponseError("拼多多返回的运单与请求不一致")
-                if ref and order and order != ref.order_sn:
-                    raise CainiaoResponseError("拼多多返回的订单与请求不一致")
-        for section in sections:
-            events = _embedded_timeline(section)
+                if not _matches_order(part, expected):
+                    raise CainiaoResponseError("拼多多返回的订单或运单与请求不一致")
+        for section, parent_number in sections:
+            events = _pdd_timeline(section, tracking, expected.order_sn,
+                                   require_number=ref is not None and not parent_number)
             if events:
                 return events
         return []
@@ -531,7 +564,8 @@ class PinduoduoClient(BaseProvider):
                 raise
         else:
             events = self._trace_events(payload, tracking, None)
-            self._apply_forecast(parcel, payload)
+            if events:
+                self._apply_forecast(parcel, payload)
             if events or not ref:
                 return events
         if ref.tracking != tracking.upper():
@@ -541,7 +575,8 @@ class PinduoduoClient(BaseProvider):
             "query_type": 1, "entry_source": None,
         })
         events = self._trace_events(payload, tracking, ref)
-        self._apply_forecast(parcel, payload)
+        if events:
+            self._apply_forecast(parcel, payload)
         return events
 
     @staticmethod
@@ -549,7 +584,7 @@ class PinduoduoClient(BaseProvider):
         if parcel is None:
             return
         for section in (payload, _mapping(payload.get("data")), _mapping(payload.get("result"))):
-            hints = _shipment_hints(section, _mapping(section.get("shipping")), _mapping(section.get("logistics")))
+            hints = _pdd_hints(section, parcel.tracking_number)
             for key, value in hints.items():
                 if value:
                     setattr(parcel, key, value)
@@ -792,7 +827,7 @@ class PinduoduoClient(BaseProvider):
                     item.latest_time = sent
                 else:
                     item.raw_status = prompt
-            item.timeline = item.timeline or _embedded_timeline(row)
+            item.timeline = item.timeline or _pdd_timeline(row, tracking)
             self._apply_forecast(item, row)
             if item.pickup_withheld:
                 item.pickup_code = ""
@@ -886,7 +921,7 @@ class PinduoduoClient(BaseProvider):
                 return None
         if _first(store, ("uid",)) not in ("", str(self._uid)):
             return None
-        events = _embedded_timeline(shipping)
+        events = _pdd_timeline(shipping, ref.tracking, ref.order_sn)
         latest = newest_event(events)
         if not latest:
             return None
@@ -1073,8 +1108,8 @@ class PinduoduoClient(BaseProvider):
                     title=_first(raw, ("goods_name", "goodsName", "product_name")),
                     image_url=_find_image(raw),
                     raw_status=_first(raw, ("status_desc", "statusDesc", "status", "shipping_status")) or ("待取件" if code else ""),
-                    timeline=_embedded_timeline(raw),
-                    **_shipment_hints(raw, _mapping(raw.get("shipping"))),
+                    timeline=_pdd_timeline(raw, tracking),
+                    **_pdd_hints(raw, tracking),
                     latest_event=_first(raw, ("latest", "track_info", "trackInfo", "status_desc", "statusDesc")),
                     latest_time=_first(raw, ("update_time", "updateTime", "time")),
                     pickup_code=code,

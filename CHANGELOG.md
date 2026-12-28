@@ -1,5 +1,12 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.15 · 2026-12-28
+
+- **拼多多退货轨迹**　按订单补查时核对运单号，过滤与当前包裹无关的发货轨迹。升级后首次成功同步会重新核对旧轨迹。[反馈 #15](https://github.com/bilezhou/guotrace-docker/issues/15)
+- **[快捷指令取件提醒](https://github.com/bilezhou/guotrace-docker/blob/main/shortcuts.md)**　用独立令牌读取待取码和匿名编号，可选 1 年或直到手动撤销。网页自动锁定时间保持不变。[反馈 #16](https://github.com/bilezhou/guotrace-docker/issues/16)
+- **[小爱音箱指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#示例--让小爱音箱播报到站)**　补充试播示例和蓝图提示，说明如何选择播放控制实体。[反馈 #17](https://github.com/bilezhou/guotrace-docker/issues/17)
+- **升级**　保留数据卷，更新 Docker 或 HAOS 应用，刷新网页并同步拼多多账号。要看新版蓝图提示可另行更新连接器。已配置的自动化无需重建。
+
 ## Docker 版 0.4.14 · 2026-12-28
 
 - **[按站点取件](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#按站点取件)**　点「待取件」，按站点集中查看已接入账号的取件码。缺码时提示查看原平台，符合条件的包裹可直接补录。未新增抖音直连或第三方查件。[反馈 #11](https://github.com/bilezhou/guotrace-docker/issues/11)

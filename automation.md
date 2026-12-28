@@ -79,7 +79,21 @@ display_mode: map
 
 ### 示例 · 让小爱音箱播报到站
 
-选择「包裹动态提醒」→「全部账号」下的「全部包裹」→「新增待取件」→「小爱音箱」。展开设备设置，选已接入 Xiaomi Miot 且支持 `xiaomi_miot.intelligent_speaker` 的音箱。只想听播报可以取消「HA 通知或其他提醒动作」。下次出现带驿站信息的新待取件时，会听到“1 件快递到驿站了，请记得取件”。
+1. 先在 **开发者工具 → 动作** 中试播。将下面的实体改成自己音箱的播放控制实体。请在合适的时间测试，音箱会出声。
+
+   ```yaml
+   action: xiaomi_miot.intelligent_speaker
+   data:
+     entity_id: media_player.example_play_control
+     text: 取件提醒测试
+     execute: false
+   ```
+
+2. 新建「包裹动态提醒」自动化，选择「全部账号」下的「全部包裹」，勾选「新增待取件」。通知渠道只选「小爱音箱」即可，其他提醒动作可以留空。
+3. 音箱列表里选刚才能播报的 **播放控制实体**（`media_player`）。[Xiaomi Miot Auto 的播报动作](https://github.com/al-one/hass-xiaomi-miot/blob/master/custom_components/xiaomi_miot/services.yaml#L133-L159)由蓝图调用，动作名不会出现在实体列表里。
+4. 保存并启用。首次同步只建立基线，之后有符合条件的新增待取件时再检查自动化追踪和勿扰时段。若第一步就无法播报，请先确认音箱支持该动作，或改用下表的通用 TTS。
+
+已装旧版蓝图也可以按此方法选音箱。更新前请保留自己改过的蓝图。
 
 | 其他渠道 | 需要填写的内容 |
 |---|---|

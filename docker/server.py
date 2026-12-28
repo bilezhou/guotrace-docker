@@ -21,7 +21,7 @@ from engine.api import (CainiaoError, CainiaoResponseError, CainiaoTokenError,
 from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
 from vault import Vault, tls
-from bridge_api import Bridge, bridge_zip
+from bridge_api import Bridge, PickupFeed, bridge_zip
 from pickup import display_rows, update_ticket
 from updates import Updates, VERSION
 from access import AccessCode
@@ -75,6 +75,7 @@ class Manager:
     def __init__(self, path):
         self.store = Vault(path)
         self.bridge = Bridge(self.store.path)
+        self.feed = PickupFeed(self.store.path)
         self.updates = Updates(self.store.path)
         self.flow = None
         self.sessions = {}
@@ -282,6 +283,16 @@ class Manager:
             if not isinstance(data.get('enabled'), bool):
                 raise Notice('请确认是否开启每日检查。')
             return await self.updates.check(enabled=data['enabled'])
+        if action == 'pickup_status':
+            return self.feed.info()
+        if action == 'pickup_create':
+            self.limit(('pickups', user), 6, 90)
+            try:
+                return self.feed.issue(data.get('days'))
+            except ValueError as exc:
+                raise Notice('请选择有效期，或填写 1 至 365 之间的整数天数。') from exc
+        if action == 'pickup_revoke':
+            return self.feed.revoke()
         if action == 'ha_status':
             return self.bridge.info()
         if action == 'ha_create':
@@ -515,6 +526,11 @@ def build(manager, digest, host, port, *, ssl_context=None):
     async def health(request):
         return web.json_response({'status':'ok','version':VERSION})
 
+    async def pickup_read(request):
+        if request.query or not manager.feed.valid(request.headers.get('Authorization', '')):
+            raise web.HTTPUnauthorized()
+        return web.json_response(manager.feed.snapshot(manager.accounts))
+
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
             raise web.HTTPUnauthorized()
@@ -535,6 +551,7 @@ def build(manager, digest, host, port, *, ssl_context=None):
     app.cleanup_ctx.append(manager.lifecycle)
     app.router.add_get('/health',health)
     app.router.add_get('/api/v1/parcels',ha_read)
+    app.router.add_get('/api/v1/pickups',pickup_read)
     app.router.add_get('/ha-bridge.zip',ha_download)
     app.router.add_get('/',static)
     app.router.add_get('/guotrace/{file}',static)
