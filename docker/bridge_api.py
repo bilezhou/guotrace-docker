@@ -120,6 +120,9 @@ def bridge_zip():
                 archive.write(p, p.relative_to(source))
         prefix = 'custom_components/guotrace_bridge/frontend/'
         assets = source.parent / 'static'
+        brand = 'custom_components/guotrace_bridge/brand/'
+        archive.write(source / brand / 'icon.png', brand + 'icon.png')
+        archive.write(assets / 'guotrace-logo.png', brand + 'icon@2x.png')
         for name in ('guotrace-atlas.json','atlas-license.txt','guotrace-map.js','style.css'):
             data = (assets / name).read_bytes()
             if name == 'style.css':

@@ -1,5 +1,12 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.14 · 2026-12-28
+
+- **[按站点取件](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#按站点取件)**　点「待取件」，按站点集中查看已接入账号的取件码。缺码时提示查看原平台，符合条件的包裹可直接补录。未新增抖音直连或第三方查件。[反馈 #11](https://github.com/bilezhou/guotrace-docker/issues/11)
+- **[显示设置](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#显示设置)**　按平台和状态选择网页列表、计数和地图显示的包裹。偏好保存在当前浏览器，不影响同步、HA 统计和提醒。[反馈 #14](https://github.com/bilezhou/guotrace-docker/issues/14)
+- **HA 图标**　HACS 连接器和网页下载包均附带两种尺寸的集成图标，适用于 HA 2026.3 及以上版本。[反馈 #13](https://github.com/bilezhou/guotrace-docker/issues/13)
+- **升级**　保留数据卷，升级 Docker 或 HAOS 应用并刷新网页。需要新图标时另行更新连接器并重启 HA，无需重建账号。
+
 ## Docker 版 0.4.13 · 2026-12-28
 
 - **菜鸟与淘宝**　通过「官网扫码」保存的已启用账号，首屏读取遇到临时令牌更新失败时，会用该账号的浏览器副本打开原订单页。每小时最多尝试一次，身份和包裹列表验证通过后才替换原会话。[反馈 #12](https://github.com/bilezhou/guotrace-docker/issues/12)

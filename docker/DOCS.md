@@ -68,6 +68,10 @@ https://github.com/bilezhou/guotrace-docker
 
 仍有问题请到[独立仓库反馈](https://github.com/bilezhou/guotrace-docker/issues/new/choose)，提供应用版本、主机架构和保存后的第一条提示。请勿提交二维码、访问码、Cookie 或订单信息。
 
+### 只看需要的包裹
+
+应用网页中点「我的包裹 → 待取件」，按站点查看已同步的包裹和取件码。点搜索框旁的「显示设置」可以取消勾选平台或状态。设置只保存在此浏览器，不影响 HA 统计和提醒。[取件及显示说明](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#按站点取件)
+
 ## 3. 可选接入 HA
 
 只查网页可跳过。在裹迹网页的 **账号管理 → 接入 HA** 下载只读连接器，生成令牌。需要地图、取件码或逐件提醒时，先勾选明细。按[连接器图解](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#接入说明)填写应用的内网 IPv4 HTTPS 地址和只读令牌。网页使用自有域名时，连接器仍填内网地址。无需向应用提供 HA 长期访问令牌。

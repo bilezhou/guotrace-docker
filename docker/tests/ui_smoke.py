@@ -147,6 +147,91 @@ async def portal_recovery(pw, binary):
     print("Isolated order session restored, verification and throttling paused, original retained")
 
 
+async def display_preferences(page, m, sample, snap):
+    """Keep display settings local. Never revive an older scan after a newer completion."""
+    original = m.accounts['shop']
+    def item(i, status='ready_for_pickup', **kw):
+        return dict(sample, entry_id='shop', parcel_id=f'item{i}', tracking_number=f'TEST3344000{i}',
+                    title=f'测试快递 {i}', canonical_status=status, **kw)
+    extra = [item(1, pickup_station='示例驿站'), item(2, pickup_withheld=True),
+             item(3, 'pending_shipment'), item(4, pickup_code='STALE'),
+             dict(item(4, 'picked_up'), parcel_id='completed', latest_time='2026-12-21 15:00:00')]
+    m.store.put('shop', dict(original, rows=original['rows']+extra))
+    await page.evaluate("localStorage.setItem('gt.display', '{bad')")
+    await page.reload()
+    await page.select_option('#retention', '-1')
+    await expect(page.locator('#display')).to_be_visible()
+    await page.click('[data-group=ready_for_pickup]')
+    await expect(page.locator('.parcel')).to_have_count(3)
+    await expect(page.locator('.station > .line > h3')).to_have_count(2)
+    await expect(page.locator('.station > .line > h3').first).to_contain_text('示例驿站')
+    await expect(page.locator('.pickup b')).to_have_text('DEMO-15')
+    await expect(page.locator('#list')).not_to_contain_text('STALE')
+    await expect(page.locator('.add-ticket')).to_have_count(1)
+    await expect(page.locator('#list')).to_contain_text('请在原平台查看')
+    await snap('pickup-list')
+    await page.click('.add-ticket')
+    await expect(page.locator('#ticketCode')).to_be_visible()
+    await page.click('#close')
+    await page.click('#display')
+    for option in await page.locator('#prefs [name="sites"]').all():
+        await option.uncheck()
+    await page.click('#applyDisplay')
+    await expect(page.locator('#toast')).to_contain_text('至少选择一个平台')
+    await page.click('#close')
+    await expect(page.locator('.parcel')).to_have_count(3)
+    await page.click('#display')
+    await page.uncheck('#prefs [value="pdd"]')
+    await page.uncheck('#prefs [value="pending_shipment"]')
+    await page.uncheck('#prefs [value="done"]')
+    await page.click('#applyDisplay')
+    await expect(page.locator('.parcel h3')).to_have_text('快递包裹')
+    await expect(page.locator('.parcel img')).to_have_count(0)
+    await expect(page.locator('#account option[value=shop]')).to_have_count(0)
+    prefs = await page.evaluate("JSON.parse(localStorage.getItem('gt.display'))")
+    assert prefs == {'sites':['pdd'], 'groups':['pending_shipment','done']}
+    await expect(page.locator('#retention')).to_be_hidden()
+    await page.reload()
+    await expect(page.locator('.parcel')).to_have_count(1)
+    await expect(page.locator('[data-group=pending_shipment], [data-group=done]')).to_have_count(0)
+    await page.click('[data-page=map]')
+    await expect(page.locator('.parcel')).to_have_count(1)
+    await page.click('[data-page=accounts]')
+    await expect(page.locator('#accounts')).to_contain_text('shop')
+    await page.click('[data-page=list]')
+    await page.set_viewport_size({'width':360,'height':740})
+    await page.click('#display')
+    await page.check('#prefs [value="pdd"]')
+    await snap('settings-mobile')
+    await page.click('#applyDisplay')
+    await expect(page.locator('.parcel')).to_have_count(3)
+    await expect(page.locator('#list')).not_to_contain_text('STALE')
+    await page.click('[data-group=ready_for_pickup]')
+    await snap('pickup-mobile')
+    await page.click('#display')
+    await page.uncheck('#prefs [value="ready_for_pickup"]')
+    await page.click('#applyDisplay')
+    await expect(page.locator('[data-group=ready_for_pickup]')).to_have_count(0)
+    await expect(page.locator('.empty')).to_contain_text('显示设置')
+    await page.set_viewport_size({'width':320, 'height':640})
+    await page.emulate_media(color_scheme='dark')
+    await page.click('#display')
+    await snap('settings-small-dark')
+    assert await page.locator('#content').evaluate('el => el.scrollWidth <= el.clientWidth')
+    await page.click('#close')
+    await page.emulate_media(color_scheme='light')
+    assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    await page.click('#display')
+    await page.click('#resetDisplay')
+    await page.click('#applyDisplay')
+    await expect(page.locator('.parcel')).to_have_count(5)
+    await expect(page.locator('[data-group=done] strong')).to_have_text('1')
+    await page.set_viewport_size({'width':1280,'height':850})
+    await page.select_option('#retention', '14')
+    m.store.put('shop', original)
+    await page.reload()
+
+
 async def check():
     with tempfile.TemporaryDirectory() as temp:
         m = Manager(temp)
@@ -436,6 +521,7 @@ async def check():
             await page.select_option('#account','shop')
             await expect(page.locator('.parcel .pickup')).to_have_count(0)
             await page.select_option('#account','')
+            await display_preferences(page, m, sample, snap)
             # Refresh in place. Keep draft text and clear the old ticket on collection.
             m.store.put('station', dict(m.accounts['station'], creds={'cookie':'unb=demo; cookie2=test'}))
             at = '2026-12-20 17:00:00'

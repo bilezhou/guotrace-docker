@@ -148,6 +148,10 @@ class TestBridge(IsolatedAsyncioTestCase):
             zipdata=await (await c.get('/ha-bridge.zip',headers=headers)).read()
             with zipfile.ZipFile(io.BytesIO(zipdata)) as z:
                 self.assertIn("custom_components/guotrace_bridge/manifest.json",z.namelist())
+                for name, size in (("icon.png", 256), ("icon@2x.png", 512)):
+                    with Image.open(io.BytesIO(z.read("custom_components/guotrace_bridge/brand/" + name))) as icon:
+                        self.assertEqual((icon.format, icon.mode, icon.size), ("PNG", "RGBA", (size, size)))
+                        icon.verify()
                 self.assertFalse(any('.env' in name or 'private' in name for name in z.namelist()))
             token={'Authorization':'Bearer '+key}
             r=await c.get(path,headers=token)

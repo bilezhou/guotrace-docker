@@ -155,8 +155,52 @@ $('#moreFilters').onclick=e=>{
  e.currentTarget.textContent=expanded?'收起':'筛选'
 };
 $('#search').oninput=()=>{group='all';render()};
-$('#retention').value=localStorage.getItem('gt.days')||'14';
-$('#retention').onchange=e=>{localStorage.setItem('gt.days',e.target.value);group='all';render()};
+function preference(key){
+ try{return localStorage.getItem(key)}catch{return null}
+}
+function remember(key,value){
+ try{localStorage.setItem(key,value)}catch{toast('浏览器无法保存设置，本次打开期间有效。')}
+}
+const choices={sites,groups:Object.fromEntries(Object.entries(groups).filter(([key])=>key!=='all'))};
+function readDisplay(){
+ let saved;
+ try{saved=JSON.parse(preference('gt.display'))}catch{}
+ const muted={};
+ for(const [key,options] of Object.entries(choices)){
+  const keys=Object.keys(options);
+  const names=keys.filter(k=>Array.isArray(saved?.[key])&&saved[key].includes(k));
+  muted[key]=names.length===keys.length?[]:names
+ }
+ return muted
+}
+let muted=readDisplay();
+const customized=()=>!!(muted.groups.length||muted.sites.length);
+const visibleAccounts=()=>data.accounts.filter(a=>hiding||!muted.sites.includes(a.site));
+$('#display').onclick=()=>{
+ const section=(key,label)=>'<fieldset><legend>'+label+'</legend><div>'+
+  Object.entries(choices[key]).map(([k,v])=>'<label class="check"><input type="checkbox" name="'+key+'" value="'+k+'" '+(muted[key].includes(k)?'':'checked')+'>'+v+'</label>').join('')+
+  '</div></fieldset>';
+ panel('显示设置','<form id="prefs"><p>勾选要在包裹列表和地图中显示的内容。</p>'+
+  section('sites','平台')+section('groups','包裹状态')+
+  '<p class="fine">设置保存在此浏览器。不会停止同步，也不会更改 HA 的统计和提醒。在「已隐藏」中可找回手动隐藏的包裹。</p>'+
+  '<div class="btns"><button type="button" id="resetDisplay" class="link">恢复全选</button><button id="applyDisplay" class="primary">保存设置</button></div></form>');
+ const form=$('#prefs');
+ $('#resetDisplay').onclick=()=>form.querySelectorAll('input').forEach(el=>el.checked=true);
+ form.onsubmit=e=>{
+  e.preventDefault();
+  const values=new FormData(form),next={};
+  for(const [key,options] of Object.entries(choices)){
+   const checked=values.getAll(key);
+   if(!checked.length)return toast(key==='sites'?'请至少选择一个平台。':'请至少选择一种包裹状态。');
+   next[key]=Object.keys(options).filter(k=>!checked.includes(k))
+  }
+  muted=next;group='all';selected=null;
+  modal.close();remember('gt.display',JSON.stringify(muted));render()
+ }
+};
+const retention=$('#retention'),savedDays=preference('gt.days');
+if(Array.from(retention.options).some(option=>option.value===savedDays))retention.value=savedDays;
+retention.onchange=e=>{remember('gt.days',e.target.value);group='all';render()};
 $('#hidden').onclick=()=>{hiding=!hiding;followed=false;group='all';render()};
 $('#followed').onclick=()=>{followed=!followed;group='all';render()};
 $('#add').onclick=()=>add();
@@ -170,12 +214,11 @@ async function sync(id){
 function groupOf(status){
  return ['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other')
 }
-function rows(){
+function rows(scope){
  const query=$('#search').value.toLowerCase().trim();
  const days=Number($('#retention').value);
  const candidates=[];
- for(const a of data.accounts){
-  if(filter&&a.id!==filter)continue;
+ for(const a of scope){
   for(const row of a.rows){
    const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
    p.followed=a.watch?.[row.parcel_id]??!!a.follow_all;
@@ -203,19 +246,26 @@ function rows(){
   }
   unique.push(p)
  }
- return unique.filter(p=>p.matches&&(!followed||p.followed)&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
+ // A hidden completion must still supersede older in-transit and pickup scans.
+ return unique.filter(p=>p.matches&&(!followed||p.followed)&&(hiding||(!muted.groups.includes(p.g)&&
+   (p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))))
   .sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
 }
 function render(){
  const accounts=page==='accounts',map=page==='map';
  versionLabel(accounts);
- const all=data.accounts;
- if(!all.some(a=>a.id===filter))filter='';
+ const all=data.accounts,available=accounts?all:visibleAccounts();
+ if(!available.some(a=>a.id===filter))filter='';
+ const custom=customized()&&!hiding;
+ $('#display').classList.toggle('active',custom);
+ $('#display').hidden=hiding;
+ $('#display').title=custom?'已按所选平台和状态显示':'选择显示的平台和状态';
+ retention.hidden=hiding||muted.groups.includes('done');
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
  $('#headline').textContent=accounts?'账号管理':map?'物流地图':hiding?'已隐藏包裹':followed?'已关注包裹':'我的包裹';
- const scope=all.filter(a=>accounts||!filter||a.id===filter);
+ const scope=available.filter(a=>accounts||!filter||a.id===filter);
  $('.actions').classList.toggle('manage',accounts);
- $('#moreFilters').classList.toggle('active',!!(filter||followed||hiding||$('#retention').value!=='14'));
+ $('#moreFilters').classList.toggle('active',!!(filter||followed||hiding||(!retention.hidden&&retention.value!=='14')));
  const busy=scope.filter(a=>data.busy.includes(a.id)).length;
  const recent=date(Math.max(0,...scope.map(a=>a.last||0)));
  const summary=scope.length===1?(filter&&!accounts?scope[0].name:scope[0].enabled?'每 '+data.interval+' 分钟同步':'自动同步已暂停'):scope.length+' 个账号';
@@ -224,14 +274,14 @@ function render(){
  $('#ha').hidden=!accounts;
  $('#refresh').hidden=!all.length;
  $('#refresh').textContent=busy?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
- $('#refresh').disabled=busy>0;
+ $('#refresh').disabled=busy>0||((accounts||!filter)&&data.busy.length>0);
  $('#add').textContent='＋ 添加账号';
- $('#account').innerHTML=opt('','全部账号',filter)+all.map(a=>opt(a.id,a.name,filter)).join('');
+ $('#account').innerHTML=opt('',custom&&muted.sites.length?'所选平台':'全部账号',filter)+available.map(a=>opt(a.id,a.name,filter)).join('');
  const bad=scope.filter(a=>a.state!=='ok');
  $('#alert').hidden=accounts||!bad.length;
  $('#alert').textContent=bad.length>1?bad.length+' 个账号需要处理，当前保留上次记录　查看账号 →':bad.map(a=>a.name+' · '+(states[a.state]||'需检查')).join('')+'　查看账号 →';
  $('#alert').onclick=()=>nav('accounts');
- const hiddenCount=scope.reduce((n,a)=>n+a.rows.filter(p=>a.hidden?.includes(p.parcel_id)).length,0);
+ const hiddenCount=(filter?scope:all).reduce((n,a)=>n+a.rows.filter(p=>a.hidden?.includes(p.parcel_id)).length,0);
  $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏 '+hiddenCount;
  $('#hidden').setAttribute('aria-pressed',String(hiding));
  $('#followed').hidden=hiding;$('#followed').classList.toggle('active',followed);
@@ -239,32 +289,66 @@ function render(){
  view?.dispose();view=null;version++;
  $('#map').replaceChildren();$('#list').replaceChildren();$('#accounts').replaceChildren();
  if(accounts){renderAccounts();return}
- const list=rows();
+ const list=rows(scope);
  const counts={all:list.length};
  for(const p of list)counts[p.g]=(counts[p.g]||0)+1;
  const exception=group==='exception'||!!counts.exception;
- $('#totals').classList.toggle('has-exception',exception);
- $('#totals').innerHTML=Object.entries(groups).filter(([k])=>k!=='exception'||exception).map(([k,v])=>
+ const tabs=Object.entries(groups).filter(([k])=>(hiding||!muted.groups.includes(k))&&(k!=='exception'||exception));
+ $('#totals').style.setProperty('--columns',tabs.length);
+ $('#totals').style.setProperty('--mobile-columns',tabs.length>4?Math.ceil(tabs.length/2):tabs.length);
+ $('#totals').classList.toggle('tall',tabs.length===7||tabs.length===5);
+ $('#totals').innerHTML=tabs.map(([k,v])=>
   '<button class="total '+(k===group?'active':'')+'" aria-pressed="'+(k===group)+'" data-group="'+k+'"><span>'+v+'</span><strong>'+(counts[k]||0)+'</strong></button>').join('');
  for(const el of document.querySelectorAll('.total'))el.onclick=()=>{group=el.dataset.group;render()};
- $('[data-group=ready_for_pickup]').classList.toggle('available',list.some(p=>p.g==='ready_for_pickup'));
+ $('[data-group=ready_for_pickup]')?.classList.toggle('available',list.some(p=>p.g==='ready_for_pickup'));
  const show=list.filter(p=>group==='all'||p.g===group);
  $('#layout').classList.toggle('split',map);$('#map').hidden=!map;
  if(!show.length)empty($('#list'),!all.length);
+ const stations=!map&&!hiding&&group==='ready_for_pickup'?pickupStations(show):null;
  const entries=show.map(p=>{
   const node=document.createElement('article');
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
     (p.pickup_code?'<button class="pickup"><span>'+(p.pickup_source==='manual'?'补录取件码':'取件码')+'</span><b>'+esc(p.pickup_code)+'</b><span>复制</span></button>':'')+
-    '<p>'+esc((p.g==='ready_for_pickup'&&p.pickup_station)||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
+    (stations?pickupHint(p):'<p>'+esc((p.g==='ready_for_pickup'&&p.pickup_station)||p.latest_event||'暂无物流信息')+'</p>')+
+    '<div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
   const ticket=node.querySelector('.pickup');
   if(ticket)ticket.onclick=()=>copyText(p.pickup_code,ticket.querySelector('b'));
   node.onclick=e=>{if(!e.target.closest('button'))map?view?.locate(p):detail(p)};
-  $('#list').append(node);
+  const addTicket=node.querySelector('.add-ticket');
+  if(addTicket)addTicket.onclick=()=>{
+   detail(p);$('.ticket').open=true;$('#ticketCode').focus()
+  };
+  (stations?stations.get(stationOf(p)):$('#list')).append(node);
   return {id:p.entry_id+':'+p.parcel_id,title:p.note||p.title,parcel:p,node,image:p.image_url,eta:p.estimated_delivery}
  });
  if(map)showMap(entries,version);
+}
+const stationOf=p=>p.pickup_station?.trim()||'';
+function pickupStations(rows){
+ const byStation=new Map();
+ for(const p of rows){
+  const name=stationOf(p);
+  if(!byStation.has(name))byStation.set(name,{count:0,codes:0});
+  const summary=byStation.get(name);
+  summary.count++;
+  if(p.pickup_code)summary.codes++
+ }
+ const lists=new Map();
+ for(const [name,{count,codes}] of [...byStation].sort(([a],[b])=>Number(!a)-Number(!b))){
+  const section=document.createElement('section');
+  section.className='station';
+  section.innerHTML='<div class="line"><h3>'+esc(name||'未提供站点')+'</h3><small>'+count+' 件 · '+codes+' 件有码</small></div><div class="tickets"></div>';
+  $('#list').append(section);
+  lists.set(name,section.querySelector('.tickets'))
+ }
+ return lists
+}
+function pickupHint(p){
+ if(p.pickup_code)return '';
+ if(p.pickup_withheld)return '<p>取件信息受限，请在原平台查看</p>';
+ return '<p>暂未获得取件码'+(p.can_add_ticket?' · <button class="link add-ticket">补录取件码</button>':'，请在原平台查看')+'</p>'
 }
 function photo(p){
  return '<div class="photo"><svg viewBox="0 0 240 222"><use href="#box"/></svg>'+(p.image_url?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+esc(p.image_url)+'">':'')+'</div>'
@@ -275,8 +359,13 @@ function tag(p){
 }
 function empty(node,first){
  const title=first?'把第一个账号接进来':$('#search').value.trim()?'没有匹配的包裹':group!=='all'?'暂无「'+groups[group]+'」包裹':hiding?'没有隐藏的包裹':followed?'暂无已关注的包裹':'这里暂时没有包裹';
- const hint=first?'连接已有购物或快递账号，自动同步包裹和取件信息。':followed?'在包裹详情里选择「关注此包裹」，即可在这里查看。':'可以切换账号或调整已完成订单的显示时间。';
+ const custom=!first&&!hiding&&customized();
+ const hint=first?'连接已有购物或快递账号，自动同步包裹和取件信息。':custom?'可在「显示设置」中重新勾选平台和包裹状态。':followed?'在包裹详情里选择「关注此包裹」，即可在这里查看。':'可以切换账号或调整已完成订单的显示时间。';
  node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+title+'</h2><p>'+hint+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
+ if(custom){
+  const btn=document.createElement('button');
+  btn.textContent='显示设置';btn.onclick=$('#display').onclick;node.querySelector('section').append(btn)
+ }
  node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=followed=false;group='all';$('#search').value='';render()}}
 }
 async function copyText(value,element){
