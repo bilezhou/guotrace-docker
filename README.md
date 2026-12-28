@@ -8,7 +8,7 @@
 | --- | --- |
 | 在 NAS 或 Linux 主机上查件 | [下载正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，按[首次安装](#安装)启动 |
 | 想用自己的域名或证书 | [配置内网 HTTPS 直连或反向代理](HTTPS.md) |
-| 从旧 HAOS 应用换到新仓库 | [保留旧应用，给新实例新增 HA 条目](UPDATING.md#haos-应用) |
+| HAOS 停在 0.3.3 或 0.4.1，刷新没有更新 | [先核对应用仓库，再决定原地更新还是迁移](UPDATING.md#haos-应用) |
 | 从原仓库的 Compose 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
 | 已经有裹迹 Docker，给 HA 装连接器 | [添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，然后[配置只读令牌](#接入说明) |
 
@@ -243,6 +243,8 @@ show_tracking_number: true
 仅支持已同步、有完整运单号、未结束且未提供取件码的在途、派送、待取或状态不明包裹。平台明确隐藏取件码时不提供补录入口。补录仅属于当前账号，最长显示 7 天。平台提供取件码、结束配送或完整同步中该包裹消失时清除。旧版本升级后，先完成一次同步再补录。
 
 ## 常见问题
+
+**能直接同步抖音商城订单吗？** 暂不支持抖音买家账号直连。如果菜鸟已同步这件包裹，在裹迹按运单尾号搜索，核对承运商后点开物流详情，添加备注并关注。发货前的商品和菜鸟未收录的运单无法通过这种方式查看。
 
 **网页有数据，HA 为什么只有数字？** 在「账号管理 → 接入 HA」查看现有令牌权限。只有数量权限时，按[接入说明](#接入说明)重新生成含明细的令牌，在 HA 重新配置。只有取件码缺失时先看 Docker 网页。
 

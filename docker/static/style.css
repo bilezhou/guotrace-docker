@@ -11,7 +11,7 @@ footer{margin:30px 0;color:var(--muted);font-size:12px}
 footer,.headline .actions{flex-wrap:wrap}
 #unlock label+label{margin-top:16px}#unlock select{width:100%;padding:11px 14px}
 #idleHint{display:block;line-height:1.6;margin-top:9px}
-.release{display:grid;gap:15px}.release a{color:var(--teal);text-underline-offset:4px}
+.release{display:grid;gap:15px}.release a{display:inline-flex;align-items:center;min-height:44px;color:var(--teal);text-underline-offset:4px}
 .release h3{line-height:1.5}.release .check{display:flex;gap:10px;align-items:center}
 .release .check input{width:20px;height:20px}.release #checkNow{justify-self:start}
 #loading,#bigQr{display:block;margin:18px auto;border-radius:16px}

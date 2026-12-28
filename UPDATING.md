@@ -12,6 +12,8 @@
 
 ## 从 0.4.0 或 0.4.1 升级
 
+以下步骤仅适用于 NAS 或 Linux 主机。用 HAOS 应用请[跳到应用仓库核对](#haos-应用)。
+
 **容器和主机脚本分开更新。** 网页提醒随 Docker 镜像升级，NAS 自动安装的备用渠道需要新版主机脚本。即使网页已经显示 0.4.2，旧脚本也需要替换一次。
 
 1. 将[正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)解压到临时目录。备份原项目目录和数据卷，只将新版 `auto_update.py` 复制到原项目目录，保留原 `.env`、项目名和端口。不要重新初始化。
@@ -101,6 +103,22 @@ docker compose up -d --no-build --pull never --no-deps --force-recreate --wait g
 不能下载预制镜像时，从相同正式版 ZIP 取出 `docker/` 和 `compose.yaml`。保留 `.env` 后在根目录执行 `docker compose up -d --build --wait guotrace`。构建仍需要访问基础镜像及依赖源。切回手工构建前请停用主机更新任务。
 
 ## HAOS 应用
+
+### 刷新后仍然是 0.3.3 或 0.4.1
+
+先打开「设置 → 应用 → 应用商店 → 右上角菜单 → 仓库」，对照下表。旧界面可能叫「加载项」。若同时添加了多个仓库，点开**已安装的应用**核对来源和完整版本。旧应用也叫「裹迹 Docker」，只看名称或版本容易选错。
+
+| 仓库地址末尾 | 该怎么做 |
+| --- | --- |
+| `homeassistant-guotrace`（旧主分支，0.3.3） | 旧来源停在这里。先备份，按下面的换仓步骤迁移。 |
+| `homeassistant-guotrace#docker`（旧分支，0.4.1） | 同样需要换仓。只添加独立仓库不会替换已安装的旧应用。 |
+| `guotrace-docker`（独立仓库） | 在应用商店检查更新，备份后从原应用详情更新。若商店仍读不到新版，检查 HA 的 Supervisor 日志中是否有仓库刷新或网络错误。无需重装。 |
+
+[添加独立仓库](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fguotrace-docker) · [打开独立仓库的应用](https://my.home-assistant.io/redirect/supervisor_app/?app=94242326_guotrace)
+
+直达链接适用于按上面标准地址添加的仓库。打不开时，在应用商店搜索「裹迹 Docker · 独立仓库」。从 0.4.12 起显示这个名称，已有独立仓库安装可原地更新。刷新裹迹网页、检查版本或更新 HACS 连接器都不会给旧应用更换仓库。
+
+### 连接器要重新配置还是新增
 
 先确认有没有更换运行裹迹的应用。**应用保存账号和包裹，连接器负责把数据读进 HA。** HAOS 请用应用商店，不要运行上面的 NAS 脚本。
 

@@ -1,5 +1,11 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.12 · 2026-12-28
+
+- **HAOS 升级入口**　商店里的新应用标为「裹迹 Docker · 独立仓库」。应用网页的版本窗口可以直接打开 HA 应用，也能核对仓库来源。[反馈 #10](https://github.com/bilezhou/guotrace-docker/issues/10)
+- **连接器提示**　连接 0.3.3 或 0.4.1 服务时，更新实体会提示核对来源并链接升级指南。版本号不能单独判断安装来源，原有更新状态和包裹统计保持不变。
+- **升级选择**　已使用独立仓库可原地升级。旧仓库用户请[先备份并保留旧应用](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)，换装新实例后新增 HA 条目。仅更新 HACS 连接器不会升级应用。
+
 ## Docker 版 0.4.11 · 2026-12-27
 
 - **历史包裹地图**　修复菜鸟和淘宝补查已签收、已取件包裹时，一件超时导致后面的包裹一直查不到轨迹的问题。[反馈 #3](https://github.com/bilezhou/guotrace-docker/issues/3)

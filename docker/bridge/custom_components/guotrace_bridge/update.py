@@ -30,7 +30,6 @@ class BridgeUpdate(CoordinatorEntity, UpdateEntity):
     _attr_has_entity_name = True
     _attr_name = "连接器更新"
     _attr_title = "裹迹 Docker 连接器"
-    _attr_release_url = "https://github.com/bilezhou/guotrace-docker/blob/main/CHANGELOG.md"
 
     def __init__(self, entry, installed):
         super().__init__(entry.runtime_data)
@@ -46,6 +45,16 @@ class BridgeUpdate(CoordinatorEntity, UpdateEntity):
     def versions(self):
         data = self.coordinator.data.get("versions")
         return data if isinstance(data, dict) else {}
+
+    @property
+    def _check_source(self):
+        # These are the two frozen releases. A version alone cannot identify the host.
+        return version(self.versions.get("current")) in ("0.3.3", "0.4.1")
+
+    @property
+    def release_url(self):
+        document = "UPDATING.md" if self._check_source else "CHANGELOG.md"
+        return f"https://github.com/bilezhou/guotrace-docker/blob/main/{document}"
 
     @property
     def latest_version(self):
@@ -68,6 +77,12 @@ class BridgeUpdate(CoordinatorEntity, UpdateEntity):
         bundled = version(info.get("current"))
         if not bundled:
             return "请先更新裹迹 Docker 服务，以便读取连接器版本。"
+        if self._check_source:
+            status = "上次检查失败。" if info.get("failed") else ""
+            return (
+                f"{status}服务版本 {bundled}。若用 HAOS，请核对应用仓库。"
+                "换仓库前请备份并保留旧应用。仅更新连接器不会升级服务。"
+            )
         if self.latest_version and parts(self.latest_version) > parts(bundled):
             return "请先更新 Docker 服务，再到全部账号设备的「访问」页面下载配套连接器。"
         if self.installed_version and parts(bundled) > parts(self.installed_version):

@@ -385,8 +385,11 @@ function versions(){
   '<p>版本文件暂时无法访问时，会改查 GitHub Releases。检查不发送账号或包裹信息，也不会自动安装或重启。</p>'+
   '<label class="check"><input type="checkbox" id="daily" '+(info.auto?'checked':'')+'> 每天自动检查一次</label>'+
   '<button class="primary" id="checkNow">立即检查</button>'+
-  '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'NAS 可在主机开启定时安装，启动失败会尝试回滚。HA 连接器可用 HACS 单独更新。')+'</p>'+
-  '<div class="btns"><a target="_blank" rel="noopener noreferrer" href="'+repo+'CHANGELOG.md">查看更新日志 ↗</a>'+
+  '<p>'+(info.supervisor?'请在 HA 应用商店更新「裹迹 Docker · 独立仓库」。HACS 只更新连接器。':'NAS 可在主机开启定时安装，启动失败会尝试回滚。HA 连接器可用 HACS 单独更新。')+'</p>'+
+  '<div class="btns">'+
+  (info.supervisor?'<a target="_blank" rel="noopener noreferrer" href="https://my.home-assistant.io/redirect/supervisor_app/?app=94242326_guotrace">打开 HA 应用 ↗</a>'+
+   '<a target="_blank" rel="noopener noreferrer" href="'+repo+'UPDATING.md#haos-应用">商店没有更新？核对来源 ↗</a>':'')+
+  '<a target="_blank" rel="noopener noreferrer" href="'+repo+'CHANGELOG.md">查看更新日志 ↗</a>'+
   '<a target="_blank" rel="noopener noreferrer" href="'+repo+(info.supervisor?'docker/DOCS.md':'UPDATING.md')+'">升级教程 ↗</a></div></div>');
  const button=$('#checkNow'),daily=$('#daily');
  function submit(path,payload){

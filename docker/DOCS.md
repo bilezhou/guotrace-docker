@@ -20,7 +20,7 @@
 https://github.com/bilezhou/guotrace-docker
 ```
 
-刷新商店，搜索 **裹迹 Docker**，点击安装。若看不到实验应用，检查个人资料的高级模式和商店筛选条件。请使用上面的完整仓库地址，勿附加分支名或子目录。
+刷新商店，搜索 **裹迹 Docker · 独立仓库**，或[直接打开应用](https://my.home-assistant.io/redirect/supervisor_app/?app=94242326_guotrace)，确认来源后点击安装。若看不到实验应用，检查个人资料的高级模式和商店筛选条件。请使用上面的完整仓库地址，勿附加分支名或子目录。
 
 ## 2. 配置后启动
 
@@ -60,13 +60,15 @@ https://github.com/bilezhou/guotrace-docker
 2. **重新打开登录窗口**　在「账号管理」中对原账号点「重新登录」。列表中没有该账号时选择「添加账号 → 京东 → 官网扫码」。旧窗口无法继续使用。
 3. **核对结果**　手机确认授权后再点「保存并同步」，查看账号卡片上的「上次成功」。显示「京东国内订单页显示暂无订单」表示已核实空列表。若仍提示无法核实，请先确认京东国内站「我的订单」能正常打开，避免反复扫码。
 
-仍有问题可在 [GitHub #19](https://github.com/bilezhou/homeassistant-guotrace/issues/19) 补充应用版本、主机架构和保存后的第一条提示。请勿提交二维码、访问码、Cookie 或订单信息。
+仍有问题请到[独立仓库反馈](https://github.com/bilezhou/guotrace-docker/issues/new/choose)，提供应用版本、主机架构和保存后的第一条提示。请勿提交二维码、访问码、Cookie 或订单信息。
 
 ## 3. 可选接入 HA
 
 只查网页可跳过。在裹迹网页的 **账号管理 → 接入 HA** 下载只读连接器，生成令牌。需要地图、取件码或逐件提醒时，先勾选明细。按[连接器图解](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#接入说明)填写应用的内网 IPv4 HTTPS 地址和只读令牌。网页使用自有域名时，连接器仍填内网地址。无需向应用提供 HA 长期访问令牌。
 
 ## 升级
+
+**一直停在 0.3.3 或 0.4.1？** 先[核对应用仓库](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。独立仓库从 0.4.12 起在商店名称中注明来源，原有独立仓库安装可以直接升级。旧仓库的应用不会自动切换，请先保留旧应用和备份。
 
 **换仓库安装新应用**　请按[迁移清单](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)切换实例。完成新实体、卡片和自动化核对后再清理旧应用。
 

@@ -142,6 +142,8 @@ async def check():
             with patch('updates.latest_version',return_value='1.10.0') as fetch:
                 await page.click('#versionFoot')
                 await expect(page.locator('#daily')).not_to_be_checked()
+                await expect(page.locator('.release a[href*="supervisor_app"]')).to_have_count(0)
+                await expect(page.locator('.release')).to_contain_text("NAS")
                 await page.click('#checkNow')
                 await expect(page.locator('.release h3')).to_contain_text('发现新版本 1.10.0')
                 await page.check('#daily')
@@ -164,6 +166,25 @@ async def check():
                 m.updates.attempt = m.updates.checked = 0
                 await page.reload()
                 await page.wait_for_selector('.empty')
+            # A version check does not install anything or open Home Assistant.
+            with patch.dict(os.environ, GT_SUPERVISOR='1'):
+                await page.set_viewport_size({'width':360,'height':740})
+                await page.reload()
+                await page.click('#versionFoot')
+                release = page.locator('.release')
+                await expect(release).to_contain_text('应用商店')
+                await expect(release).not_to_contain_text('NAS')
+                app = release.locator('a[href*="supervisor_app"]')
+                await expect(app).to_have_attribute('href','https://my.home-assistant.io/redirect/supervisor_app/?app=94242326_guotrace')
+                await expect(app).to_have_attribute('rel','noopener noreferrer')
+                await expect(release.locator('a[href$="UPDATING.md#haos-应用"]')).to_have_count(1)
+                assert await app.evaluate("a => a.getBoundingClientRect().height >= 44")
+                assert await release.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+                await snap('haos-version')
+                await page.click('#close')
+                await page.set_viewport_size({'width':1280,'height':850})
+            await page.reload()
+            await page.wait_for_selector('.empty')
             # A local fixture, with no navigation or requests to the provider.
             fixture = await browser.new_page()
             await fixture.set_content('<article class="order-item">加载中</article>'

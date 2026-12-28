@@ -1,4 +1,5 @@
 """Validate user-facing install links, the issue picker and the release version."""
+from hashlib import sha1
 from pathlib import Path
 import json
 import re
@@ -32,7 +33,16 @@ for key in ("domain", "version", "name", "codeowners", "documentation", "issue_t
     assert manifest[key], key
 assert manifest["domain"] == component.name
 number = manifest["version"]
-assert yaml.safe_load((root / "docker/config.yaml").read_text(encoding="utf-8"))["version"] == number
+app = yaml.safe_load((root / "docker/config.yaml").read_text(encoding="utf-8"))
+repo = yaml.safe_load((root / "repository.yaml").read_text(encoding="utf-8"))
+assert app["version"] == number
+assert app["slug"] == "guotrace" and repo["url"] == "https://github.com/bilezhou/guotrace-docker"
+assert "独立仓库" in app["name"] and "独立仓库" in repo["name"], "HAOS entries must be distinct from the old repository"
+# Supervisor derives the app identifier from the canonical repository URL and slug.
+repo_id = sha1(repo["url"].lower().encode(), usedforsecurity=False).hexdigest()[:8]
+app_link = f"https://my.home-assistant.io/redirect/supervisor_app/?app={repo_id}_{app['slug']}"
+for path in ("UPDATING.md", "docker/DOCS.md", "docker/static/app.js"):
+    assert app_link in (root / path).read_text(encoding="utf-8"), path
 first_entry = (root / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ", 1)[1]
 assert first_entry.startswith(f"Docker 版 {number} · ")
 assert (root / "docker/LICENSE").read_bytes().replace(b"\r\n", b"\n") == (root / "LICENSE").read_bytes().replace(b"\r\n", b"\n")

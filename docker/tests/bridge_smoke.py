@@ -131,6 +131,9 @@ async def check_update(hass, entry, pickup, entities):
         (None, "unknown"),
         ({"current":"older"}, "unknown"),
         ({"current":"0.1.0"}, "off"),
+        ({"current":"0.3.3","latest":"0.3.3","checked":1}, "off"),
+        ({"current":"0.4.1","failed":True}, "unknown"),
+        ({"current":"0.4.2"}, "off"),
         ({"current":current,"latest":"0.1.0","checked":10}, "off"),
         ({"current":current,"latest":"https://invalid.test","auto":True,"checked":1}, "unknown"),
         ({"current":current,"failed":True}, "unknown"),
@@ -141,13 +144,19 @@ async def check_update(hass, entry, pickup, entities):
         await hass.async_block_till_done()
         updated = hass.states.get(update.entity_id)
         assert updated.state == expected, updated
+        if data and data.get("current") in ("0.3.3", "0.4.1"):
+            assert "应用仓库" in updated.attributes["release_summary"], updated.attributes["release_summary"]
+            assert data["current"] in updated.attributes["release_summary"]
+            assert updated.attributes["release_url"].endswith("/UPDATING.md")
+        else:
+            assert updated.attributes["release_url"].endswith("/CHANGELOG.md")
         if expected=="on":
             assert updated.attributes["latest_version"] in ("99.1.0","99.10.1")
         assert "DEMO-123" not in str(updated) and entry.data["token"] not in str(updated)
         assert hass.states.get(pickup).state == "1"
     co.async_set_updated_data(base)
     await hass.async_block_till_done()
-    print("HA update entity, local package, remote versions, legacy server and check failures OK",flush=True)
+    print("HA update entity, local package, remote versions, legacy server and check failures OK (HAOS migration links verified)",flush=True)
 
 
 async def check_automations(hass, entry, pickup, entities, temp):
